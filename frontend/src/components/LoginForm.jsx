@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import Cookies from 'js-cookie'
-import { ShieldCheck } from 'lucide-react'
 import './components.css'
 
 const API_URL = 'http://127.0.0.1:5000'
@@ -82,10 +81,7 @@ export default function LoginForm({ onLoginSuccess }) {
   return (
     <div className="login-form">
       <form onSubmit={handleSubmit} noValidate aria-busy={isSubmitting}>
-        <div className="login-icon" aria-hidden="true">
-          <ShieldCheck size={27} />
-        </div>
-
+        <p className="auth-form-eyebrow">NETSCOPE / ACCESS</p>
         <h2>Welcome back</h2>
         <p className="login-subtitle">Sign in to NetScope</p>
 

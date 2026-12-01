@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import { ShieldCheck } from 'lucide-react'
 import './components.css'
 
 const API_URL = 'http://127.0.0.1:5000'
@@ -107,9 +106,7 @@ export default function RegisterForm() {
   return (
     <div className="register-form">
       <form onSubmit={handleSubmit} noValidate aria-busy={isSubmitting}>
-        <div className="register-icon" aria-hidden="true">
-          <ShieldCheck size={27} />
-        </div>
+        <p className="auth-form-eyebrow">NETSCOPE / ACCESS</p>
         <h2>Create an account</h2>
         <p className="register-subtitle">Sign up to NetScope</p>
 
