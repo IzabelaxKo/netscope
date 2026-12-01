@@ -8,7 +8,7 @@ import {
   FileCheck,
   AlertCircle,
   CheckCircle2,
-  ShieldCheck,
+  ArrowRight,
 } from 'lucide-react'
 import UsersTable from './admin/UsersTable.jsx'
 import AssetsTable from './admin/AssetsTable.jsx'
@@ -36,7 +36,7 @@ const userNavigation = [
   { label: 'Overview', target: 'overview' },
   { label: 'My assets', target: 'assets' },
   { label: 'Authorizations', target: 'requests' },
-  { label: 'Scan activity', target: 'activity' },
+  { label: 'Traffic activity', target: 'activity' },
 ]
 
 export function DashboardPanel({ id, title, description, action, children, className = '' }) {
@@ -50,6 +50,149 @@ export function DashboardPanel({ id, title, description, action, children, class
         {action && <div className="dashboard-panel-header-actions">{action}</div>}
       </div>
       {children || <p className="dashboard-empty-state">Data will appear here when available.</p>}
+    </section>
+  )
+}
+
+function UserDashboardOverview({
+  assets,
+  authRequests,
+  scanRuns,
+  onAddAsset,
+  onViewAssets,
+  onViewRequests,
+  onViewActivity,
+}) {
+  const pendingRequests = authRequests.filter((request) => request.status === 'pending').length
+  const privateAssetsNeedingAuthorization = assets.filter((asset) => {
+    const needsAuthorization = ['private_page', 'private', 'internal'].includes(asset.asset_type)
+    const hasRequest = authRequests.some(
+      (request) => request.asset_id === asset.id && ['accepted', 'pending'].includes(request.status)
+    )
+    return needsAuthorization && !hasRequest
+  }).length
+  const recentScans = [...scanRuns]
+    .sort((first, second) => Number(second.id) - Number(first.id))
+    .slice(0, 2)
+
+  let nextStep
+  if (pendingRequests > 0) {
+    nextStep = {
+      message: `${pendingRequests} ownership ${pendingRequests === 1 ? 'request is' : 'requests are'} waiting for review.`,
+      action: 'Review authorizations',
+      onClick: onViewRequests,
+    }
+  } else if (privateAssetsNeedingAuthorization > 0) {
+    nextStep = {
+      message: `${privateAssetsNeedingAuthorization} private ${privateAssetsNeedingAuthorization === 1 ? 'asset needs' : 'assets need'} ownership proof before scanning.`,
+      action: 'View assets',
+      onClick: onViewAssets,
+    }
+  } else if (assets.length === 0) {
+    nextStep = {
+      message: 'Add a device or website to start tracking assets and running analyses.',
+      action: 'Add an asset',
+      onClick: onAddAsset,
+    }
+  } else if (scanRuns.length === 0) {
+    nextStep = {
+      message: 'No analyses have been run yet. Choose an asset to start your first scan.',
+      action: 'Choose an asset',
+      onClick: onViewAssets,
+    }
+  } else {
+    nextStep = {
+      message: 'Review your latest analyses or open an asset to run another scan.',
+      action: 'View analysis history',
+      onClick: onViewActivity,
+    }
+  }
+
+  return (
+    <section className="dashboard-user-overview" aria-label="Workspace overview">
+      <aside className="dashboard-user-guidance" aria-labelledby="dashboard-next-steps-title">
+        <div>
+          <p className="dashboard-eyebrow">Workspace</p>
+          <h2 id="dashboard-next-steps-title">Next steps</h2>
+        </div>
+        <p>{nextStep.message}</p>
+        <button className="dashboard-guidance-action" type="button" onClick={nextStep.onClick}>
+          {nextStep.action} <ArrowRight size={15} />
+        </button>
+      </aside>
+
+      <div className="landing-preview-card dashboard-user-preview-card">
+        <div className="terminal-header">
+          <span className="terminal-title">NetScope workspace</span>
+          <span className="preview-live dashboard-preview-label">Overview</span>
+        </div>
+
+        <div className="terminal-body">
+          <div className="preview-toolbar">
+            <div>
+              <span className="preview-eyebrow">Workspace snapshot</span>
+              <strong>{assets.length} {assets.length === 1 ? 'asset' : 'assets'} monitored</strong>
+            </div>
+            <Activity size={17} className="dashboard-preview-icon" aria-hidden="true" />
+          </div>
+
+          <div className="preview-kpis">
+            <div>
+              <span>Assets</span>
+              <strong>{assets.length}</strong>
+            </div>
+            <div>
+              <span>Analyses</span>
+              <strong>{scanRuns.length}</strong>
+            </div>
+            <div>
+              <span>In review</span>
+              <strong className={pendingRequests ? 'preview-warning' : 'preview-positive'}>
+                {pendingRequests}
+              </strong>
+            </div>
+          </div>
+
+          <div className="preview-events dashboard-user-events">
+            {recentScans.length ? recentScans.map((scan) => {
+              const asset = assets.find((item) => item.id === scan.asset_id)
+              const status = (scan.status || 'pending').toLowerCase()
+              const statusTone = status === 'completed'
+                ? 'success'
+                : status === 'failed'
+                  ? 'error'
+                  : ['pending', 'running', 'in_progress'].includes(status)
+                    ? 'warning'
+                  : 'neutral'
+
+              return (
+                <div className="preview-event" key={scan.id}>
+                  <span className={`preview-event-icon dashboard-event-icon-${statusTone}`}>
+                    <Activity size={14} />
+                  </span>
+                  <div>
+                    <strong>{asset?.name || `Asset #${scan.asset_id}`}</strong>
+                    <span>Analysis #{scan.id}</span>
+                  </div>
+                  <span className={`preview-event-state dashboard-event-state-${statusTone}`}>
+                    {status}
+                  </span>
+                </div>
+              )
+            }) : (
+              <div className="dashboard-user-no-activity">
+                <span className="preview-event-icon preview-event-blue">
+                  <Activity size={14} />
+                </span>
+                <div>
+                  <strong>No analyses yet</strong>
+                  <span>Add an asset to get started</span>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
     </section>
   )
 }
@@ -439,17 +582,10 @@ export default function Dashboard({ isAdmin, currentUser }) {
 
   // Dynamic Stat Cards
   const adminStats = [
-    { label: 'Registered Accounts', value: users.length, note: `${users.filter((u) => u.role === 'admin').length} admin accounts`, icon: Users, tone: 'info' },
-    { label: 'Monitored Assets', value: assets.length, note: 'Network nodes and services', icon: Server, tone: 'info' },
-    { label: 'Pending Authorizations', value: authRequests.filter((r) => r.status === 'pending').length, note: 'Awaiting administrator review', icon: FileCheck, tone: 'warning' },
-    { label: 'Total Scan Runs', value: scanRuns.length, note: `${scanRuns.filter((s) => s.status === 'completed').length} completed scans`, icon: Activity, tone: 'info' },
-  ]
-
-  const userStats = [
-    { label: 'My Monitored Assets', value: assets.length, note: 'Targets added to your account', icon: Server, tone: 'info' },
-    { label: 'Verified Authorizations', value: authRequests.filter((r) => r.status === 'accepted').length, note: 'Private pages approved for scanning', icon: ShieldCheck, tone: 'success' },
-    { label: 'Pending Requests', value: authRequests.filter((r) => r.status === 'pending').length, note: 'Proof under administrative review', icon: FileCheck, tone: 'warning' },
-    { label: 'Completed Scans', value: scanRuns.length, note: 'Historical security scans performed', icon: Activity, tone: 'success' },
+    { label: 'Registered accounts', value: users.length, note: `${users.filter((u) => u.role === 'admin').length} administrator accounts`, icon: Users, tone: 'info' },
+    { label: 'Monitored assets', value: assets.length, note: 'Network nodes and services', icon: Server, tone: 'info' },
+    { label: 'Pending authorizations', value: authRequests.filter((r) => r.status === 'pending').length, note: 'Awaiting review', icon: FileCheck, tone: 'warning' },
+    { label: 'Diagnostic runs', value: scanRuns.length, note: `${scanRuns.filter((s) => s.status === 'completed').length} completed analyses`, icon: Activity, tone: 'info' },
   ]
 
   return (
@@ -465,12 +601,6 @@ export default function Dashboard({ isAdmin, currentUser }) {
             <button
               className={`dashboard-nav-link ${activeTab === item.target ? 'is-active' : ''}`}
               type="button"
-              style={{
-                textAlign: 'left',
-                background: activeTab === item.target ? 'var(--blue-muted)' : 'transparent',
-                border: 'none',
-                width: '100%',
-              }}
               onClick={() => setActiveTab(item.target)}
               key={item.target}
             >
@@ -481,17 +611,14 @@ export default function Dashboard({ isAdmin, currentUser }) {
       </aside>
 
       <main className="dashboard-content" id="overview">
-        <header
-          className="dashboard-page-header"
-          style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '16px' }}
-        >
+        <header className="dashboard-page-header">
           <div>
             <p className="dashboard-eyebrow">NetScope / {isAdmin ? 'Administration' : 'User Workspace'}</p>
-            <h1>{isAdmin ? 'Admin Dashboard' : 'User Dashboard'}</h1>
+            <h1>{isAdmin ? 'Admin Dashboard' : activeTab === 'overview' ? 'Your network, at a glance' : 'Your workspace'}</h1>
             <p className="dashboard-description">
               {isAdmin
-                ? 'Manage accounts, monitor network assets, review authorizations, and inspect scan runs.'
-                : `Welcome${effectiveUser?.email ? `, ${effectiveUser.email}` : ''}. Manage your monitored network assets, submit ownership verification, and initiate security scans.`}
+                ? 'Manage accounts, monitor network assets, review authorizations, and understand diagnostic activity.'
+                : 'Review your assets, authorization requests, and recent analysis results.'}
             </p>
           </div>
           <div className="dashboard-actions-bar">
@@ -524,25 +651,37 @@ export default function Dashboard({ isAdmin, currentUser }) {
         )}
 
         {/* STATS SECTION */}
-        <section className="dashboard-stat-grid" aria-label="Summary">
-          {(isAdmin ? adminStats : userStats).map((item) => (
-            <article className="dashboard-stat-card" key={item.label}>
-              <div className="dashboard-stat-heading">
-                <h2>{item.label}</h2>
-                <span className={`dashboard-stat-icon dashboard-stat-icon-${item.tone}`} aria-hidden="true">
-                  <item.icon size={18} />
-                </span>
-              </div>
-              <p className="dashboard-stat-value">{isLoading ? '...' : item.value}</p>
-              <p className="dashboard-stat-note">{item.note}</p>
-            </article>
-          ))}
-        </section>
+        {isAdmin ? (
+          <section className="dashboard-stat-grid" aria-label="Summary">
+            {adminStats.map((item) => (
+              <article className="dashboard-stat-card" key={item.label}>
+                <div className="dashboard-stat-heading">
+                  <h2>{item.label}</h2>
+                  <span className={`dashboard-stat-icon dashboard-stat-icon-${item.tone}`} aria-hidden="true">
+                    <item.icon size={18} />
+                  </span>
+                </div>
+                <p className="dashboard-stat-value">{isLoading ? '...' : item.value}</p>
+                <p className="dashboard-stat-note">{item.note}</p>
+              </article>
+            ))}
+          </section>
+        ) : activeTab === 'overview' ? (
+          <UserDashboardOverview
+            assets={assets}
+            authRequests={authRequests}
+            scanRuns={scanRuns}
+            onAddAsset={() => setAssetModal({ isOpen: true, isEdit: false, data: null })}
+            onViewAssets={() => setActiveTab('assets')}
+            onViewRequests={() => setActiveTab('requests')}
+            onViewActivity={() => setActiveTab('activity')}
+          />
+        ) : null}
 
         {/* MAIN CONTENT SECTIONS */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
           {/* Assets Section (Both Admin and User) */}
-          {(activeTab === 'overview' || activeTab === 'assets') && (
+          {(activeTab === 'assets' || (isAdmin && activeTab === 'overview')) && (
             <DashboardPanel
               id="assets"
               title={isAdmin ? 'Monitored Assets' : 'My Monitored Assets'}
@@ -585,7 +724,7 @@ export default function Dashboard({ isAdmin, currentUser }) {
           )}
 
           {/* Authorization Requests Section */}
-          {(activeTab === 'overview' || activeTab === 'requests') && (
+          {(activeTab === 'requests' || (isAdmin && activeTab === 'overview')) && (
             <DashboardPanel
               id="requests"
               title={isAdmin ? 'Authorization Requests' : 'Ownership Authorizations'}
@@ -609,14 +748,14 @@ export default function Dashboard({ isAdmin, currentUser }) {
           )}
 
           {/* Scan Runs / Activity Section */}
-          {(activeTab === 'overview' || activeTab === 'activity') && (
+          {(activeTab === 'activity' || (isAdmin && activeTab === 'overview')) && (
             <DashboardPanel
               id="activity"
-              title={isAdmin ? 'Network Activity & Scan Runs' : 'My Security Scan Runs'}
+              title={isAdmin ? 'Network Activity & Diagnostic Runs' : 'My Diagnostic Runs'}
               description={
                 isAdmin
-                  ? 'History of automated network security and vulnerability scans.'
-                  : 'Historical audit results of security scans executed against your assets.'
+                  ? 'History of network diagnostics, traffic analyses, and asset scans.'
+                  : 'Diagnostic results and historical analyses executed against your assets.'
               }
               className="dashboard-panel-full"
             >

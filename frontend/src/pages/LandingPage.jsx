@@ -3,12 +3,13 @@ import {
   ShieldCheck,
   Server,
   Activity,
-  Lock,
   ArrowRight,
   CheckCircle2,
-  Terminal,
   Shield,
   Globe,
+  Radar,
+  Search,
+  Database,
 } from 'lucide-react'
 
 export default function LandingPage({ onOpenLogin, onOpenRegister }) {
@@ -17,34 +18,23 @@ export default function LandingPage({ onOpenLogin, onOpenRegister }) {
       {/* NAVIGATION */}
       <header className="landing-nav">
         <a className="landing-brand" href="/" aria-label="NetScope home">
-          <div className="landing-brand-icon">
-            <Shield size={20} />
-          </div>
+          <span className="landing-brand-icon">
+            <Shield size={18} />
+          </span>
           <span>NETSCOPE</span>
         </a>
 
         <nav className="landing-nav-links" aria-label="Main navigation">
-          <a className="landing-nav-link" href="#capabilities">Capabilities</a>
-          <a className="landing-nav-link" href="#authorization">Physical Proof</a>
-          <a className="landing-nav-link" href="#workflow">Workflow</a>
-          <a className="landing-nav-link" href="#metrics">Platform Stats</a>
+          <a className="landing-nav-link" href="#visibility">Visibility</a>
+          <a className="landing-nav-link" href="#methodology">Methodology</a>
+          <a className="landing-nav-link" href="#pcap">PCAP Analysis</a>
         </nav>
 
         <div className="landing-nav-actions">
-          <button
-            className="landing-btn-secondary"
-            type="button"
-            style={{ padding: '8px 18px', fontSize: '0.86rem' }}
-            onClick={onOpenLogin}
-          >
+          <button className="landing-btn-secondary" type="button" onClick={onOpenLogin}>
             Sign In
           </button>
-          <button
-            className="landing-btn-primary"
-            type="button"
-            style={{ padding: '8px 20px', fontSize: '0.86rem' }}
-            onClick={onOpenRegister}
-          >
+          <button className="landing-btn-primary" type="button" onClick={onOpenRegister}>
             Get Started
           </button>
         </div>
@@ -53,33 +43,34 @@ export default function LandingPage({ onOpenLogin, onOpenRegister }) {
       {/* HERO SECTION */}
       <section className="landing-hero">
         <div className="landing-hero-content">
-          <div className="landing-badge">
-            <span className="landing-badge-dot" />
-            <span>Zero-Trust Network Perimeter & Security Auditing</span>
-          </div>
+          <p className="landing-badge">
+            <span className="landing-badge-dot" aria-hidden="true" />
+            Network visibility platform
+          </p>
 
           <h1>
-            Continuous Reconnaissance with <span className="landing-gradient-text">Physical Ownership Verification</span>
+            Know what's happening in <span className="landing-gradient-text">your network.</span>
           </h1>
 
           <p>
-            NetScope enables infrastructure teams to inventory assets, detect vulnerabilities,
-            and enforce cryptographically verified physical possession before auditing private internal systems.
+            Your network has a story. Every device, open port and connection is part of a bigger
+            picture. NetScope helps you discover local assets, inspect services and domains,
+            and analyze network traffic without unnecessary complexity.
           </p>
 
           <div className="landing-cta-group">
             <button className="landing-btn-primary" type="button" onClick={onOpenRegister}>
-              Start Monitoring Free <ArrowRight size={17} />
+              Explore NetScope <ArrowRight size={16} />
             </button>
             <button className="landing-btn-secondary" type="button" onClick={onOpenLogin}>
-              Access Console
+              Sign in
             </button>
           </div>
 
           <div className="landing-hero-points">
-            <span><CheckCircle2 size={15} style={{ color: 'var(--green)' }} /> Zero-Trust Access Control</span>
-            <span><CheckCircle2 size={15} style={{ color: 'var(--green)' }} /> Strict Physical Proof Gates</span>
-            <span><CheckCircle2 size={15} style={{ color: 'var(--green)' }} /> Automated Vulnerability Telemetry</span>
+            <span><CheckCircle2 size={15} color="var(--green)" /> Discover devices and connected assets</span>
+            <span><CheckCircle2 size={15} color="var(--green)" /> Inspect ports, DNS, HTTP and TLS</span>
+            <span><CheckCircle2 size={15} color="var(--green)" /> Turn PCAP captures into useful context</span>
           </div>
         </div>
 
@@ -91,202 +82,235 @@ export default function LandingPage({ onOpenLogin, onOpenRegister }) {
               <span className="terminal-dot dot-yellow" />
               <span className="terminal-dot dot-green" />
             </div>
-            <span className="terminal-title">netscope-audit-daemon v2.4</span>
-            <Terminal size={15} style={{ color: 'var(--text-muted)' }} />
+            <span className="terminal-title">NetScope / perimeter</span>
+            <span className="preview-live"><span /> Live</span>
           </div>
 
           <div className="terminal-body">
-            <div className="terminal-row">
-              <span className="terminal-label">Target Perimeter:</span>
-              <span className="terminal-val">https://internal.datacenter-alpha.net</span>
-            </div>
-
-            <div className="terminal-row">
-              <span className="terminal-label">Asset Classification:</span>
-              <span className="terminal-val" style={{ color: 'var(--yellow)' }}>🔒 Private Web Gateway</span>
-            </div>
-
-            <div className="terminal-row">
-              <span className="terminal-label">Physical Possession Proof:</span>
-              <span className="terminal-val" style={{ color: 'var(--green)', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
-                <ShieldCheck size={14} /> Verified by Admin
-              </span>
-            </div>
-
-            <div className="terminal-row">
-              <span className="terminal-label">Audit Engine Status:</span>
-              <span className="terminal-val" style={{ color: 'var(--blue-hover)' }}>Scan Execution Completed</span>
-            </div>
-
-            <div className="terminal-log-stream">
-              <div className="terminal-log-line">
-                <span className="log-time">21:30:14</span>
-                <span className="log-tag tag-lock">GATE</span>
-                <span>Physical lease & hardware access proof verified.</span>
+            <div className="preview-toolbar">
+              <div>
+                <span className="preview-eyebrow">Current perimeter</span>
+                <strong>Production assets</strong>
               </div>
-              <div className="terminal-log-line">
-                <span className="log-time">21:30:15</span>
-                <span className="log-tag tag-auth">PERMIT</span>
-                <span>Authorization granted by sec-admin@netscope.io.</span>
+              <button type="button" aria-label="Search assets" tabIndex="-1">
+                <Search size={14} />
+              </button>
+            </div>
+
+            <div className="preview-kpis">
+              <div>
+                <span>Assets</span>
+                <strong>128</strong>
               </div>
-              <div className="terminal-log-line">
-                <span className="log-time">21:30:18</span>
-                <span className="log-tag tag-scan">AUDIT</span>
-                <span>Port 443 (TLS 1.3 OK), Port 80 (Redirected 301). Latency 18ms.</span>
+              <div>
+                <span>Verified</span>
+                <strong className="preview-positive">94%</strong>
+              </div>
+              <div>
+                <span>Alerts</span>
+                <strong className="preview-warning">03</strong>
+              </div>
+            </div>
+
+            <div className="preview-chart">
+              <div className="preview-chart-head">
+                <span>Audit activity</span>
+                <span>Last 24 hours</span>
+              </div>
+              <div className="preview-bars" aria-hidden="true">
+                {[38, 52, 44, 68, 58, 78, 64, 88, 72, 92, 84, 96].map((height, index) => (
+                  <span key={index} style={{ height: `${height}%` }} />
+                ))}
+              </div>
+            </div>
+
+            <div className="preview-events">
+              <div className="preview-event">
+                <span className="preview-event-icon"><ShieldCheck size={14} /></span>
+                <div>
+                  <strong>Ownership approved</strong>
+                  <span>gateway.internal</span>
+                </div>
+                <span className="preview-event-state">Verified</span>
+              </div>
+              <div className="preview-event">
+                <span className="preview-event-icon preview-event-blue"><Radar size={14} /></span>
+                <div>
+                  <strong>Network scan complete</strong>
+                  <span>12 hosts analyzed</span>
+                </div>
+                <span className="preview-event-state preview-event-neutral">18 ms</span>
               </div>
             </div>
           </div>
         </div>
       </section>
 
-      {/* METRICS COUNTER STRIP */}
-      <section className="landing-stats-strip" id="metrics">
+      <section className="landing-trust-strip" aria-label="Platform capabilities">
+        <p>Explore your network. Understand every connection.</p>
+        <div>
+          <span><Database size={16} /> Asset discovery</span>
+          <span><Radar size={16} /> Port analysis</span>
+          <span><Globe size={16} /> DNS & TLS</span>
+          <span><Activity size={16} /> PCAP insights</span>
+        </div>
+      </section>
+
+      {/* METRICS */}
+      <section className="landing-stats-strip" id="visibility" aria-label="Network security statistics">
         <div className="landing-stats-grid">
           <div className="landing-stat-item">
-            <span className="landing-stat-number">100%</span>
-            <span className="landing-stat-label">Physical Proof Enforcement</span>
+            <span className="landing-stat-number">31%</span>
+            <span className="landing-stat-label">Vulnerability exploitation led breaches analyzed in the Verizon 2026 DBIR</span>
           </div>
           <div className="landing-stat-item">
-            <span className="landing-stat-number">&lt; 20ms</span>
-            <span className="landing-stat-label">Average Port Probing Latency</span>
+            <span className="landing-stat-number">48%</span>
+            <span className="landing-stat-label">Breaches involved a third party in the same Verizon report</span>
           </div>
           <div className="landing-stat-item">
-            <span className="landing-stat-number">Zero</span>
-            <span className="landing-stat-label">Unauthorized Private Scans Permitted</span>
+            <span className="landing-stat-number">73%</span>
+            <span className="landing-stat-label">Targeted organizations were essential or important entities under NIS2</span>
           </div>
           <div className="landing-stat-item">
-            <span className="landing-stat-number">24 / 7</span>
-            <span className="landing-stat-label">Autonomous Network Health Monitoring</span>
+            <span className="landing-stat-number">1 place</span>
+            <span className="landing-stat-label">Discovery, diagnostics and traffic context brought into one workflow</span>
           </div>
         </div>
       </section>
 
-      {/* CORE CAPABILITIES */}
+      {/* CAPABILITIES */}
       <section className="landing-section" id="capabilities">
         <div className="landing-section-header">
-          <span className="landing-badge">Engineered for Security</span>
-          <h2>Enterprise Capabilities Without Complexity</h2>
+          <p className="landing-badge">Why visibility matters</p>
+          <h2>You can't protect what you don't understand.</h2>
           <p>
-            NetScope bridges external attack surface discovery with strict physical proof verification,
-            ensuring your team scans only the assets you truly own and control.
+            A network is more than a collection of connected devices. Modern infrastructure changes
+            constantly, with new services, background communication and hidden dependencies.
           </p>
         </div>
 
         <div className="landing-features-grid">
-          <article className="landing-feature-card">
+          <article className="landing-feature-card landing-feature-primary">
             <div className="feature-icon-wrapper feature-icon-yellow">
-              <ShieldCheck size={22} />
+              <Activity size={20} />
             </div>
-            <h3>Physical Ownership Gates</h3>
+            <h3>Build a clearer picture</h3>
             <p>
-              Private intranet portals and confidential gateways are locked by default. Scanning requires submitting tangible physical possession proof approved by an administrator.
+              Identify assets, inspect availability and exposed TCP ports, examine DNS records,
+              and check HTTP and TLS configurations. Visibility is not the whole answer — but it
+              is a good place to start.
             </p>
           </article>
 
           <article className="landing-feature-card">
             <div className="feature-icon-wrapper">
-              <Server size={22} />
+              <Server size={20} />
             </div>
-            <h3>Multi-Asset Inventory</h3>
+            <h3>Discover assets</h3>
             <p>
-              Catalog public endpoints, internal servers, network appliances, and workstations in a unified management dashboard with instant ownership assignments.
+              Find devices on your local network and understand what is part of the connected environment.
             </p>
           </article>
 
           <article className="landing-feature-card">
             <div className="feature-icon-wrapper feature-icon-green">
-              <Activity size={22} />
+              <ShieldCheck size={20} />
             </div>
-            <h3>Live Vulnerability Audits</h3>
+            <h3>Inspect services</h3>
             <p>
-              Trigger instant reconnaissance scans across open ports, TLS configurations, and response latencies with granular JSON log outputs.
+              Review open ports, DNS configuration, HTTP responses and TLS certificates in a structured workflow.
             </p>
           </article>
 
           <article className="landing-feature-card">
             <div className="feature-icon-wrapper">
-              <Lock size={22} />
+              <Database size={20} />
             </div>
-            <h3>Dual-Tier Governance</h3>
+            <h3>Analyze traffic</h3>
             <p>
-              Complete separation of privileges between administrators who review proof documents and standard users who audit their assigned infrastructure.
+              Explore protocol distribution, communication patterns, DNS activity and the hosts generating traffic.
             </p>
           </article>
         </div>
       </section>
 
-      {/* WORKFLOW PIPELINE */}
-      <section className="landing-section" id="workflow" style={{ paddingTop: '20px' }}>
+      {/* WORKFLOW */}
+      <section className="landing-section" id="methodology">
         <div className="landing-section-header">
-          <span className="landing-badge">Seamless Protocol</span>
-          <h2>How Verification Works in 3 Steps</h2>
+          <p className="landing-badge">Our methodology</p>
+          <h2>Understand first. Analyze second.</h2>
           <p>
-            From asset registration to verifiable scanning, our protocol protects against rogue targeting while enabling authorized diagnostics.
+            Good diagnostics should do more than return a list of results. NetScope helps you move
+            from discovery to understanding with each result tied to a useful question.
           </p>
         </div>
 
         <div className="landing-workflow-grid">
-          <div className="workflow-card">
-            <span className="workflow-number">STEP 01</span>
-            <h3>Register Your Target</h3>
+          <article className="workflow-card">
+            <span className="workflow-number">01 / DISCOVER</span>
+            <h3>Identify the assets</h3>
             <p>
-              Add public domains, servers, or private internal pages to your workspace inventory. Mark confidential assets as private targets.
+              Start with the devices, domains or systems you want to work with.
             </p>
-          </div>
+          </article>
 
-          <div className="workflow-card">
-            <span className="workflow-number">STEP 02</span>
-            <h3>Submit Physical Proof</h3>
+          <article className="workflow-card">
+            <span className="workflow-number">02 / INSPECT</span>
+            <h3>Examine the evidence</h3>
             <p>
-              For private pages, attach proof of physical possession (server rack verification, hardware invoice, or site lease). Private scans remain locked until approval.
+              Check availability, ports, DNS, HTTP responses and TLS certificates.
             </p>
-          </div>
+          </article>
 
-          <div className="workflow-card">
-            <span className="workflow-number">STEP 03</span>
-            <h3>Admin Approval & Auditing</h3>
+          <article className="workflow-card">
+            <span className="workflow-number">03 / UNDERSTAND</span>
+            <h3>Turn findings into context</h3>
             <p>
-              Administrators review and accept verification documents. Once approved, run deep security assessments and inspect telemetry directly in your console.
+              Compare results and use patterns to investigate, troubleshoot or learn.
             </p>
-          </div>
+          </article>
         </div>
       </section>
 
-      {/* FINAL CALL TO ACTION BANNER */}
-      <section className="landing-cta-banner">
+      {/* PCAP SECTION */}
+      <section className="landing-cta-banner" id="pcap">
         <div className="landing-cta-banner-text">
-          <h2>Ready to Audit Your Perimeter with NetScope?</h2>
+          <p className="landing-badge">Go deeper</p>
+          <h2>Every packet tells part of the story.</h2>
           <p>
-            Experience precision reconnaissance, strict verification gates, and full visibility across your infrastructure.
+            A connection involves protocols, timing, requests, responses and patterns of
+            communication. With PCAP analysis, NetScope turns packet captures into structured
+            information you can investigate. Explore active hosts, DNS queries and communication
+            between devices. Look deeper. Connect the dots.
           </p>
         </div>
         <button className="landing-btn-primary" type="button" onClick={onOpenRegister}>
-          Create Free Account <ArrowRight size={17} />
+          Start analyzing <ArrowRight size={16} />
         </button>
       </section>
 
       {/* FOOTER */}
       <footer className="landing-footer">
         <div className="landing-footer-inner">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <div className="landing-brand-icon" style={{ width: '28px', height: '28px' }}>
-              <Shield size={16} />
-            </div>
-            <span style={{ fontWeight: 700, letterSpacing: '0.5px' }}>NETSCOPE SECURITY</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <span className="landing-brand-icon" style={{ width: 28, height: 28 }}>
+              <Shield size={14} />
+            </span>
+            <span style={{ fontWeight: 700, letterSpacing: '0.06em', fontSize: '0.8rem' }}>NETSCOPE</span>
           </div>
 
-          <p>&copy; {new Date().getFullYear()} NetScope Network Intelligence Platform. All rights reserved.</p>
+          <p>&copy; {new Date().getFullYear()} NetScope. Network visibility and diagnostics.</p>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-            <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
-              <Globe size={14} /> Zero-Trust Verified
+            <span style={{ fontSize: '0.78rem', color: 'var(--landing-muted)', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+              <Globe size={14} /> Built for informed infrastructure
             </span>
             <button
               type="button"
               onClick={onOpenLogin}
-              style={{ background: 'transparent', border: 'none', color: 'var(--blue-hover)', cursor: 'pointer', fontSize: '0.8rem', textDecoration: 'underline' }}
+              style={{ background: 'transparent', border: 'none', color: 'var(--landing-accent)', cursor: 'pointer', fontSize: '0.8rem', padding: 0 }}
             >
-              Sign In
+              Sign in
             </button>
           </div>
         </div>

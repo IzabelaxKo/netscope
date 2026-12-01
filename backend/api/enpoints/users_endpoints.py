@@ -6,6 +6,7 @@ from config import app, db
 from flask import jsonify, request
 from flask_bcrypt import Bcrypt
 from models import User
+from sqlalchemy.exc import IntegrityError
 
 bcrypt = Bcrypt(app)
 
@@ -40,17 +41,36 @@ def token_required(f):
 
 @app.route('/users', methods=['POST'])
 def create_user():
-    data = request.get_json()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'A JSON object is required'}), 400
+
     email = data.get('email')
     password = data.get('password')
 
-    if not email or not password:
+    if not isinstance(email, str) or not isinstance(password, str):
         return jsonify({'error': 'Email and password are required'}), 400
+
+    email = email.strip()
+    if not email or len(email) > 120 or email.count('@') != 1 or any(c.isspace() for c in email):
+        return jsonify({'error': 'A valid email address is required'}), 400
+    if not password:
+        return jsonify({'error': 'Email and password are required'}), 400
+
+    if User.query.filter_by(email=email).first():
+        return jsonify({'error': 'An account with this email already exists'}), 409
+
     hashed_pwd = bcrypt.generate_password_hash(password).decode('utf-8')
 
     user = User(email=email, passw_hash=hashed_pwd, role='user')
     db.session.add(user)
-    db.session.commit()
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        if User.query.filter_by(email=email).first():
+            return jsonify({'error': 'An account with this email already exists'}), 409
+        raise
 
     return jsonify(user.to_json()), 201
 
