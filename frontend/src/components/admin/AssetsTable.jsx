@@ -1,15 +1,26 @@
 import { useState } from 'react'
-import { Edit2, Trash2, Plus, Search, Play, ShieldAlert, ShieldCheck } from 'lucide-react'
+import {
+  Edit2,
+  Trash2,
+  Plus,
+  Search,
+  Radar,
+  Activity,
+  ShieldAlert,
+  ShieldCheck,
+} from 'lucide-react'
 
 export default function AssetsTable({
   assets = [],
   users = [],
   authRequests = [],
+  assetDiagnostics = {},
   isAdmin = true,
   onEdit,
   onDelete,
   onAdd,
-  onRunScan,
+  onPortScan,
+  onHostCheck,
   onRequestAuth,
 }) {
   const [search, setSearch] = useState('')
@@ -60,7 +71,7 @@ export default function AssetsTable({
               <th>Target</th>
               <th>Type</th>
               {isAdmin ? <th>Owner</th> : <th>Authorization Proof</th>}
-              <th style={{ textAlign: 'right', width: isAdmin ? '120px' : '220px' }}>Actions</th>
+              <th style={{ textAlign: 'right', width: '320px' }}>Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -74,16 +85,35 @@ export default function AssetsTable({
               filteredAssets.map((asset) => {
                 const isPrivate = asset.asset_type === 'private_page'
                 const authInfo = !isAdmin ? getAssetAuthStatus(asset.id) : null
+                const diag = assetDiagnostics[asset.id]
+                const needsAuthPrompt = !isAdmin && isPrivate && authInfo?.status !== 'accepted'
 
                 return (
                   <tr key={asset.id}>
                     <td className="table-cell-mono">#{asset.id}</td>
                     <td style={{ fontWeight: 600 }}>
-                      {asset.name}
-                      {isPrivate && (
-                        <span style={{ marginLeft: '6px', fontSize: '0.72rem', color: 'var(--yellow)' }}>
-                          🔒 [Private]
-                        </span>
+                      <div>
+                        {asset.name}
+                        {isPrivate && (
+                          <span style={{ marginLeft: '6px', fontSize: '0.72rem', color: 'var(--yellow)' }}>
+                            [Private]
+                          </span>
+                        )}
+                      </div>
+                      {diag && (
+                        <div className="asset-diag-inline">
+                          {diag.hostCheck && (
+                            <span className={`asset-diag-pill ${diag.hostCheck.online ? 'is-online' : 'is-offline'}`}>
+                              <span className={`diag-beacon-dot ${diag.hostCheck.online ? 'diag-beacon-online' : 'diag-beacon-offline'}`} />
+                              {diag.hostCheck.online ? 'Online' : 'Offline'} · {diag.hostCheck.response_time_ms}ms
+                            </span>
+                          )}
+                          {diag.portScan && (
+                            <span className="asset-diag-pill is-ports">
+                              {diag.portScan.summary?.open ?? 0}/{diag.portScan.summary?.total ?? 0} open
+                            </span>
+                          )}
+                        </div>
                       )}
                     </td>
                     <td className="table-cell-mono">{asset.target}</td>
@@ -119,14 +149,24 @@ export default function AssetsTable({
                     )}
                     <td>
                       <div className="table-cell-actions" style={{ justifyContent: 'flex-end' }}>
-                        {!isAdmin && onRunScan && (
+                        {onHostCheck && (
                           <button
-                            className="action-btn action-btn-success"
+                            className="action-btn action-btn-outline diag-action-btn"
                             type="button"
-                            onClick={() => onRunScan(asset)}
-                            title={isPrivate && authInfo?.status !== 'accepted' ? 'Authorization required before scan' : 'Run security scan'}
+                            onClick={() => onHostCheck(asset)}
+                            title={needsAuthPrompt ? 'Authorization required before host check' : 'Check host availability'}
                           >
-                            <Play size={12} /> Scan
+                            <Activity size={13} /> Host Check
+                          </button>
+                        )}
+                        {onPortScan && (
+                          <button
+                            className="action-btn action-btn-success diag-action-btn"
+                            type="button"
+                            onClick={() => onPortScan(asset)}
+                            title={needsAuthPrompt ? 'Authorization required before port scan' : 'Run TCP port scan'}
+                          >
+                            <Radar size={13} /> Port Scan
                           </button>
                         )}
                         {!isAdmin && isPrivate && authInfo?.status !== 'accepted' && onRequestAuth && (

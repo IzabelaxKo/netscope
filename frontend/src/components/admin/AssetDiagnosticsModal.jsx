@@ -1,0 +1,498 @@
+import { useState } from 'react'
+import {
+  X,
+  Radar,
+  Activity,
+  Loader2,
+  CheckCircle2,
+  AlertCircle,
+  Clock,
+  Wifi,
+  WifiOff,
+  Play,
+} from 'lucide-react'
+import {
+  parsePortsInput,
+  runAssetHostCheck,
+  runAssetPortScan,
+} from '../../api/diagnostics.js'
+
+const PORT_PRESETS = [
+  { label: 'Web', ports: '80, 443, 8080, 8443' },
+  { label: 'Core Services', ports: '21, 22, 25, 53, 80, 110, 443, 3306, 5432' },
+  { label: 'Local Dev', ports: '3000, 5000, 5173, 8000, 8080' },
+]
+
+const HOST_PROBE_PRESETS = [
+  { label: 'Web + SSH', ports: '22, 80, 443, 8080' },
+  { label: 'Web Only', ports: '80, 443' },
+  { label: 'Local App', ports: '5000, 5173, 8000' },
+]
+
+function getPortBadgeClass(state) {
+  if (state === 'open') return 'badge-green'
+  if (state === 'closed') return 'badge-red'
+  return 'badge-yellow'
+}
+
+export default function AssetDiagnosticsModal({
+  isOpen,
+  asset,
+  initialMode = 'port_scan',
+  initialResults = null,
+  onClose,
+  onScanComplete,
+}) {
+  const [mode, setMode] = useState(initialMode)
+
+  // Port scanner inputs & state
+  const [portInput, setPortInput] = useState('22, 80, 443, 8080')
+  const [portTimeout, setPortTimeout] = useState('1.0')
+  const [maxWorkers, setMaxWorkers] = useState('20')
+  const [isScanningPorts, setIsScanningPorts] = useState(false)
+  const [portError, setPortError] = useState('')
+  const [portResult, setPortResult] = useState(initialResults?.portScan || null)
+
+  // Host checker inputs & state
+  const [probePortsInput, setProbePortsInput] = useState('80, 443, 22, 8080')
+  const [hostTimeout, setHostTimeout] = useState('2.0')
+  const [isCheckingHost, setIsCheckingHost] = useState(false)
+  const [hostError, setHostError] = useState('')
+  const [hostResult, setHostResult] = useState(initialResults?.hostCheck || null)
+
+  if (!isOpen || !asset) return null
+
+  const handleRunPortScan = async (e) => {
+    e.preventDefault()
+    setPortError('')
+
+    const { ports, error: portsValidationError } = parsePortsInput(portInput)
+    if (portsValidationError) {
+      setPortError(portsValidationError)
+      return
+    }
+
+    const parsedTimeout = Number(portTimeout)
+    if (!Number.isFinite(parsedTimeout) || parsedTimeout < 0.1 || parsedTimeout > 5.0) {
+      setPortError('Timeout must be between 0.1 and 5.0 seconds.')
+      return
+    }
+
+    const parsedWorkers = Number(maxWorkers)
+    if (!Number.isInteger(parsedWorkers) || parsedWorkers < 1 || parsedWorkers > 20) {
+      setPortError('Max workers must be a whole number between 1 and 20.')
+      return
+    }
+
+    setIsScanningPorts(true)
+    try {
+      const response = await runAssetPortScan(asset.id, {
+        ports,
+        timeout: parsedTimeout,
+        maxWorkers: parsedWorkers,
+      })
+      setPortResult(response.result)
+      onScanComplete?.(asset, 'port_scan', response.result)
+    } catch (err) {
+      setPortError(err instanceof Error ? err.message : 'Port scan failed.')
+    } finally {
+      setIsScanningPorts(false)
+    }
+  }
+
+  const handleRunHostCheck = async (e) => {
+    e.preventDefault()
+    setHostError('')
+
+    const { ports, error: portsValidationError } = parsePortsInput(probePortsInput)
+    if (portsValidationError) {
+      setHostError(portsValidationError)
+      return
+    }
+
+    const parsedTimeout = Number(hostTimeout)
+    if (!Number.isFinite(parsedTimeout) || parsedTimeout < 0.1 || parsedTimeout > 5.0) {
+      setHostError('Timeout must be between 0.1 and 5.0 seconds.')
+      return
+    }
+
+    setIsCheckingHost(true)
+    try {
+      const response = await runAssetHostCheck(asset.id, {
+        ports,
+        timeout: parsedTimeout,
+      })
+      setHostResult(response.result)
+      onScanComplete?.(asset, 'host_check', response.result)
+    } catch (err) {
+      setHostError(err instanceof Error ? err.message : 'Host availability check failed.')
+    } finally {
+      setIsCheckingHost(false)
+    }
+  }
+
+  const isBusy = isScanningPorts || isCheckingHost
+
+  return (
+    <div className="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="diag-modal-title" onClick={onClose}>
+      <div className="modal-content modal-content-wide diag-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header diag-modal-header">
+          <div>
+            <div className="diag-asset-meta">
+              <span className="badge badge-blue">{asset.asset_type}</span>
+              <span className="table-cell-mono diag-asset-target">{asset.target}</span>
+            </div>
+            <h3 id="diag-modal-title">Diagnostics · {asset.name}</h3>
+          </div>
+          <button className="modal-close-btn" type="button" onClick={onClose} aria-label="Close diagnostics modal">
+            <X size={18} />
+          </button>
+        </div>
+
+        <div className="diag-mode-tabs" role="tablist" aria-label="Diagnostic tool">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'port_scan'}
+            className={`diag-mode-tab ${mode === 'port_scan' ? 'is-active' : ''}`}
+            onClick={() => setMode('port_scan')}
+          >
+            <Radar size={15} />
+            <span>Port Scanner</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'host_check'}
+            className={`diag-mode-tab ${mode === 'host_check' ? 'is-active' : ''}`}
+            onClick={() => setMode('host_check')}
+          >
+            <Activity size={15} />
+            <span>Host Checker</span>
+          </button>
+        </div>
+
+        <div className={`diag-progress-track ${isBusy ? 'is-active' : ''}`} aria-hidden={!isBusy}>
+          <div className="diag-progress-bar" />
+        </div>
+
+        {mode === 'port_scan' ? (
+          <div role="tabpanel" className="diag-panel-body">
+            <form className="modal-form" onSubmit={handleRunPortScan}>
+              {portError && (
+                <div className="dashboard-alert dashboard-alert-error diag-inline-alert" role="alert">
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                    <AlertCircle size={15} />
+                    {portError}
+                  </span>
+                </div>
+              )}
+
+              <div className="modal-form-group">
+                <div className="diag-label-row">
+                  <label htmlFor="diag-ports">Explicit TCP Ports (1–65535)</label>
+                  <div className="diag-presets">
+                    {PORT_PRESETS.map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        className="diag-preset-chip"
+                        onClick={() => {
+                          setPortInput(preset.ports)
+                          setPortError('')
+                        }}
+                        disabled={isScanningPorts}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <input
+                  id="diag-ports"
+                  className="diag-mono-input"
+                  type="text"
+                  value={portInput}
+                  onChange={(e) => {
+                    setPortInput(e.target.value)
+                    setPortError('')
+                  }}
+                  placeholder="e.g. 22, 80, 443, 8080"
+                  disabled={isScanningPorts}
+                  required
+                />
+              </div>
+
+              <div className="diag-form-row">
+                <div className="modal-form-group">
+                  <label htmlFor="diag-port-timeout">Timeout (0.1–5.0s)</label>
+                  <input
+                    id="diag-port-timeout"
+                    className="diag-mono-input"
+                    type="number"
+                    step="0.1"
+                    min="0.1"
+                    max="5.0"
+                    value={portTimeout}
+                    onChange={(e) => {
+                      setPortTimeout(e.target.value)
+                      setPortError('')
+                    }}
+                    disabled={isScanningPorts}
+                    required
+                  />
+                </div>
+                <div className="modal-form-group">
+                  <label htmlFor="diag-max-workers">Max Workers (1–20)</label>
+                  <input
+                    id="diag-max-workers"
+                    className="diag-mono-input"
+                    type="number"
+                    step="1"
+                    min="1"
+                    max="20"
+                    value={maxWorkers}
+                    onChange={(e) => {
+                      setMaxWorkers(e.target.value)
+                      setPortError('')
+                    }}
+                    disabled={isScanningPorts}
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="diag-submit-row">
+                <span className="diag-engine-hint">
+                  Engine: <code className="table-cell-mono">backend.engine.port_scanner</code>
+                </span>
+                <button
+                  className="action-btn action-btn-primary diag-run-btn"
+                  type="submit"
+                  disabled={isScanningPorts}
+                >
+                  {isScanningPorts ? (
+                    <>
+                      <Loader2 size={14} className="is-spinning" />
+                      Scanning ports...
+                    </>
+                  ) : (
+                    <>
+                      <Play size={14} />
+                      Run Port Scan
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+
+            {portResult && (
+              <div className="diag-results-section" aria-live="polite">
+                {portResult.error && (
+                  <div className="dashboard-alert dashboard-alert-error diag-inline-alert" role="alert">
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                      <AlertCircle size={15} />
+                      {portResult.error}
+                    </span>
+                  </div>
+                )}
+
+                <div className="diag-kpi-strip">
+                  <div className="diag-kpi-item">
+                    <span>Resolved IP</span>
+                    <strong className="table-cell-mono">{portResult.resolved_ip || 'Unresolved'}</strong>
+                  </div>
+                  <div className="diag-kpi-item">
+                    <span>Open</span>
+                    <strong className="diag-text-green">{portResult.summary?.open ?? 0}</strong>
+                  </div>
+                  <div className="diag-kpi-item">
+                    <span>Closed</span>
+                    <strong className="diag-text-red">{portResult.summary?.closed ?? 0}</strong>
+                  </div>
+                  <div className="diag-kpi-item">
+                    <span>Unknown</span>
+                    <strong className="diag-text-yellow">{portResult.summary?.unknown ?? 0}</strong>
+                  </div>
+                  <div className="diag-kpi-item">
+                    <span>Duration</span>
+                    <strong className="table-cell-mono">{portResult.total_duration_ms} ms</strong>
+                  </div>
+                </div>
+
+                <div className="dashboard-table-container diag-results-table-wrap">
+                  <table className="dashboard-table diag-results-table">
+                    <thead>
+                      <tr>
+                        <th>Port</th>
+                        <th>State</th>
+                        <th>Response Time</th>
+                        <th>Details</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(portResult.ports || []).map((entry, idx) => (
+                        <tr
+                          key={entry.port}
+                          className="diag-row-enter"
+                          style={{ animationDelay: `${Math.min(idx * 28, 280)}ms` }}
+                        >
+                          <td className="table-cell-mono">{entry.port}</td>
+                          <td>
+                            <span className={`badge ${getPortBadgeClass(entry.state)}`}>
+                              {entry.state === 'open' && <span className="diag-beacon-dot diag-beacon-online" />}
+                              {entry.state}
+                            </span>
+                          </td>
+                          <td className="table-cell-mono">{entry.response_time_ms} ms</td>
+                          <td className="diag-detail-cell">{entry.error || 'TCP handshake succeeded'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div role="tabpanel" className="diag-panel-body">
+            <form className="modal-form" onSubmit={handleRunHostCheck}>
+              {hostError && (
+                <div className="dashboard-alert dashboard-alert-error diag-inline-alert" role="alert">
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                    <AlertCircle size={15} />
+                    {hostError}
+                  </span>
+                </div>
+              )}
+
+              <div className="modal-form-group">
+                <div className="diag-label-row">
+                  <label htmlFor="diag-probe-ports">TCP Probe Ports</label>
+                  <div className="diag-presets">
+                    {HOST_PROBE_PRESETS.map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        className="diag-preset-chip"
+                        onClick={() => {
+                          setProbePortsInput(preset.ports)
+                          setHostError('')
+                        }}
+                        disabled={isCheckingHost}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <input
+                  id="diag-probe-ports"
+                  className="diag-mono-input"
+                  type="text"
+                  value={probePortsInput}
+                  onChange={(e) => {
+                    setProbePortsInput(e.target.value)
+                    setHostError('')
+                  }}
+                  placeholder="e.g. 80, 443, 22, 8080"
+                  disabled={isCheckingHost}
+                  required
+                />
+              </div>
+
+              <div className="modal-form-group">
+                <label htmlFor="diag-host-timeout">Per-Port Timeout (0.1–5.0s)</label>
+                <input
+                  id="diag-host-timeout"
+                  className="diag-mono-input"
+                  type="number"
+                  step="0.1"
+                  min="0.1"
+                  max="5.0"
+                  value={hostTimeout}
+                  onChange={(e) => {
+                    setHostTimeout(e.target.value)
+                    setHostError('')
+                  }}
+                  disabled={isCheckingHost}
+                  required
+                />
+              </div>
+
+              <div className="diag-submit-row">
+                <span className="diag-engine-hint">
+                  Engine: <code className="table-cell-mono">backend.engine.HostChecker</code>
+                </span>
+                <button
+                  className="action-btn action-btn-primary diag-run-btn"
+                  type="submit"
+                  disabled={isCheckingHost}
+                >
+                  {isCheckingHost ? (
+                    <>
+                      <Loader2 size={14} className="is-spinning" />
+                      Checking host...
+                    </>
+                  ) : (
+                    <>
+                      <Activity size={14} />
+                      Check Host Availability
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+
+            {hostResult && (
+              <div className="diag-results-section diag-row-enter" aria-live="polite">
+                <div className={`diag-host-card ${hostResult.online ? 'is-online' : 'is-offline'}`}>
+                  <div className="diag-host-status-row">
+                    <div className="diag-host-status-left">
+                      <span className={`diag-host-icon ${hostResult.online ? 'is-online' : 'is-offline'}`}>
+                        {hostResult.online ? <Wifi size={18} /> : <WifiOff size={18} />}
+                      </span>
+                      <div>
+                        <div className="diag-host-badge-line">
+                          <span className={`diag-beacon-dot ${hostResult.online ? 'diag-beacon-online' : 'diag-beacon-offline'}`} />
+                          <strong>{hostResult.online ? 'Host Online' : 'Host Unreachable / Offline'}</strong>
+                        </div>
+                        <span className="table-cell-mono" style={{ fontSize: '0.8rem' }}>
+                          {hostResult.target}
+                        </span>
+                      </div>
+                    </div>
+                    <span className={`badge ${hostResult.online ? 'badge-green' : 'badge-red'}`}>
+                      {hostResult.online ? <CheckCircle2 size={12} style={{ marginRight: '4px' }} /> : <AlertCircle size={12} style={{ marginRight: '4px' }} />}
+                      {hostResult.status}
+                    </span>
+                  </div>
+
+                  <div className="diag-host-metrics">
+                    <div>
+                      <span>Response Time</span>
+                      <strong className="table-cell-mono">
+                        <Clock size={12} style={{ marginRight: '4px', verticalAlign: '-1px' }} />
+                        {hostResult.response_time_ms} ms
+                      </strong>
+                    </div>
+                    <div>
+                      <span>Probe Ports</span>
+                      <strong className="table-cell-mono">
+                        {(hostResult.probe_ports || []).join(', ')}
+                      </strong>
+                    </div>
+                    <div>
+                      <span>Timeout</span>
+                      <strong className="table-cell-mono">{hostResult.timeout}s</strong>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

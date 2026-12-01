@@ -327,6 +327,10 @@ export function ConfirmDialog({ isOpen, title, message, confirmText = 'Confirm',
 export function ScanDetailsModal({ isOpen, onClose, scan }) {
   if (!isOpen || !scan) return null
 
+  const results = scan.results_json || null
+  const isPortScan = results?.scan_type === 'port_scan'
+  const isHostCheck = results?.scan_type === 'host_check'
+
   return (
     <div className="modal-overlay" role="dialog" aria-modal="true">
       <div className="modal-content modal-content-wide">
@@ -356,12 +360,57 @@ export function ScanDetailsModal({ isOpen, onClose, scan }) {
             <span style={{ color: 'var(--text-secondary)' }}>{scan.created_at || 'N/A'}</span>
           </div>
         </div>
+
+        {isPortScan && results.summary && (
+          <div className="diag-kpi-strip" style={{ marginBottom: '14px' }}>
+            <div className="diag-kpi-item">
+              <span>Target</span>
+              <strong className="table-cell-mono">{results.resolved_ip || results.target}</strong>
+            </div>
+            <div className="diag-kpi-item">
+              <span>Open</span>
+              <strong className="diag-text-green">{results.summary.open ?? 0}</strong>
+            </div>
+            <div className="diag-kpi-item">
+              <span>Closed</span>
+              <strong className="diag-text-red">{results.summary.closed ?? 0}</strong>
+            </div>
+            <div className="diag-kpi-item">
+              <span>Unknown</span>
+              <strong className="diag-text-yellow">{results.summary.unknown ?? 0}</strong>
+            </div>
+            <div className="diag-kpi-item">
+              <span>Duration</span>
+              <strong className="table-cell-mono">{results.total_duration_ms} ms</strong>
+            </div>
+          </div>
+        )}
+
+        {isHostCheck && (
+          <div className="diag-kpi-strip" style={{ marginBottom: '14px' }}>
+            <div className="diag-kpi-item">
+              <span>Target</span>
+              <strong className="table-cell-mono">{results.target}</strong>
+            </div>
+            <div className="diag-kpi-item">
+              <span>Availability</span>
+              <strong className={results.online ? 'diag-text-green' : 'diag-text-red'}>
+                {results.status || (results.online ? 'Online' : 'Offline')}
+              </strong>
+            </div>
+            <div className="diag-kpi-item">
+              <span>Response Time</span>
+              <strong className="table-cell-mono">{results.response_time_ms} ms</strong>
+            </div>
+          </div>
+        )}
+
         <div>
           <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
             Results Output (JSON)
           </label>
           <pre className="json-pre-viewer">
-            {scan.results_json ? JSON.stringify(scan.results_json, null, 2) : 'No results recorded yet.'}
+            {results ? JSON.stringify(results, null, 2) : 'No results recorded yet.'}
           </pre>
         </div>
         <div className="modal-actions" style={{ marginTop: '16px' }}>

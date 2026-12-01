@@ -21,6 +21,7 @@ import {
   ScanDetailsModal,
   RequestAuthModal,
 } from './admin/Modals.jsx'
+import AssetDiagnosticsModal from './admin/AssetDiagnosticsModal.jsx'
 
 const API_BASE = 'http://127.0.0.1:5000'
 
@@ -219,6 +220,8 @@ export default function Dashboard({ isAdmin, currentUser }) {
   const [requestAuthModal, setRequestAuthModal] = useState({ isOpen: false, preselectedAssetId: null })
   const [confirmDialog, setConfirmDialog] = useState({ isOpen: false, title: '', message: '', onConfirm: null })
   const [scanModal, setScanModal] = useState({ isOpen: false, scan: null })
+  const [diagModal, setDiagModal] = useState({ isOpen: false, asset: null, mode: 'port_scan', openSeq: 0 })
+  const [assetDiagnostics, setAssetDiagnostics] = useState({})
 
   const showAlert = (message, type = 'success') => {
     setAlert({ message, type })
@@ -539,18 +542,17 @@ export default function Dashboard({ isAdmin, currentUser }) {
     })
   }
 
-  // --- SCAN RUN ACTIONS ---
-  const handleRunScan = async (asset) => {
+  // --- ASSET DIAGNOSTICS (PORT SCAN & HOST CHECK) ---
+  const handleOpenDiagnostics = (asset, mode) => {
     if (!asset) return
 
-    // If it's a private page, verify physical ownership authorization
-    if (asset.asset_type === 'private_page') {
+    if (!isAdmin && ['private_page', 'private', 'internal'].includes(asset.asset_type)) {
       const isAuthorized = authRequests.some(
         (r) => r.asset_id === asset.id && r.status === 'accepted'
       )
       if (!isAuthorized) {
         showAlert(
-          `Asset "${asset.name}" is a private page and requires proof of physical possession before scanning.`,
+          `Asset "${asset.name}" is a private page and requires proof of physical possession before diagnostics.`,
           'error'
         )
         setRequestAuthModal({ isOpen: true, preselectedAssetId: asset.id })
@@ -558,26 +560,35 @@ export default function Dashboard({ isAdmin, currentUser }) {
       }
     }
 
-    try {
-      const res = await fetch(`${API_BASE}/user/scan_runs`, {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        body: JSON.stringify({
-          asset_id: asset.id,
-          user_id: effectiveUser?.id,
-        }),
-      })
+    setDiagModal((prev) => ({
+      isOpen: true,
+      asset,
+      mode,
+      openSeq: prev.openSeq + 1,
+    }))
+  }
 
-      if (!res.ok) {
-        const errorData = await res.json()
-        throw new Error(errorData.error || 'Failed to execute scan run')
-      }
+  const handleDiagnosticsComplete = (asset, mode, result) => {
+    setAssetDiagnostics((prev) => ({
+      ...prev,
+      [asset.id]: {
+        ...prev[asset.id],
+        ...(mode === 'port_scan' ? { portScan: result } : { hostCheck: result }),
+      },
+    }))
 
-      showAlert(`Security scan completed for asset "${asset.name}".`)
-      loadData()
-    } catch (err) {
-      showAlert(err.message, 'error')
+    if (mode === 'port_scan') {
+      const openCount = result?.summary?.open ?? 0
+      const totalCount = result?.summary?.total ?? 0
+      showAlert(`Port scan finished for "${asset.name}": ${openCount}/${totalCount} open.`)
+    } else {
+      showAlert(
+        `Host check for "${asset.name}": ${result?.online ? 'Online' : 'Offline'} (${result?.response_time_ms ?? 0} ms).`,
+        result?.online ? 'success' : 'error'
+      )
     }
+
+    loadData()
   }
 
   // Dynamic Stat Cards
@@ -696,11 +707,13 @@ export default function Dashboard({ isAdmin, currentUser }) {
                 assets={assets}
                 users={isAdmin ? users : (effectiveUser ? [effectiveUser] : [])}
                 authRequests={authRequests}
+                assetDiagnostics={assetDiagnostics}
                 isAdmin={isAdmin}
                 onAdd={() => setAssetModal({ isOpen: true, isEdit: false, data: null })}
                 onEdit={(asset) => setAssetModal({ isOpen: true, isEdit: true, data: asset })}
                 onDelete={handleDeleteAsset}
-                onRunScan={!isAdmin ? handleRunScan : undefined}
+                onPortScan={(asset) => handleOpenDiagnostics(asset, 'port_scan')}
+                onHostCheck={(asset) => handleOpenDiagnostics(asset, 'host_check')}
                 onRequestAuth={!isAdmin ? (asset) => setRequestAuthModal({ isOpen: true, preselectedAssetId: asset.id }) : undefined}
               />
             </DashboardPanel>
@@ -815,6 +828,18 @@ export default function Dashboard({ isAdmin, currentUser }) {
         scan={scanModal.scan}
         onClose={() => setScanModal({ isOpen: false, scan: null })}
       />
+
+      {diagModal.isOpen && (
+        <AssetDiagnosticsModal
+          key={`${diagModal.asset?.id || 'none'}-${diagModal.mode}-${diagModal.openSeq}`}
+          isOpen={diagModal.isOpen}
+          asset={diagModal.asset}
+          initialMode={diagModal.mode}
+          initialResults={diagModal.asset ? assetDiagnostics[diagModal.asset.id] : null}
+          onClose={() => setDiagModal((prev) => ({ ...prev, isOpen: false }))}
+          onScanComplete={handleDiagnosticsComplete}
+        />
+      )}
     </div>
   )
 }

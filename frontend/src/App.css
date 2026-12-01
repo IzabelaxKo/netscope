@@ -742,7 +742,8 @@
   box-shadow: 0 0 0 3px rgba(57, 148, 230, 0.15);
 }
 
-.dashboard-table-container {
+.dashboard-table-container,
+.diag-results-table-wrap {
   width: 100%;
   overflow-x: auto;
 }
@@ -905,6 +906,8 @@
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.78);
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1081,5 +1084,459 @@
   .dashboard-stat-grid,
   .dashboard-panel-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+
+/* Asset Diagnostics & Subtle SOC Animations */
+@keyframes modalEnter {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes diagRowEnter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes scanSweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+@keyframes beaconPulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.55;
+    transform: scale(1.25);
+  }
+}
+
+.modal-content {
+  animation: modalEnter 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.is-spinning {
+  animation: spin 1s linear infinite;
+}
+
+.diag-modal {
+  max-height: 90vh;
+  overflow-y: auto;
+}
+
+.diag-modal-header {
+  align-items: flex-start;
+  margin-bottom: 14px;
+}
+
+.diag-asset-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  flex-wrap: wrap;
+}
+
+.diag-asset-target {
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+
+.diag-mode-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 4px;
+  background: #090d16;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  margin-bottom: 12px;
+}
+
+.diag-mode-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 6px 12px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--text-secondary);
+  font-size: 0.86rem;
+  font-weight: 600;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.diag-mode-tab:hover {
+  color: #ffffff;
+  background: rgba(57, 148, 230, 0.08);
+}
+
+.diag-mode-tab.is-active {
+  background: #173451;
+  border-color: rgba(57, 148, 230, 0.4);
+  color: #ffffff;
+}
+
+.diag-progress-track {
+  position: relative;
+  height: 2px;
+  width: 100%;
+  background: rgba(38, 50, 68, 0.55);
+  border-radius: 999px;
+  overflow: hidden;
+  margin-bottom: 16px;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+
+.diag-progress-track.is-active {
+  opacity: 1;
+}
+
+.diag-progress-bar {
+  width: 38%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, var(--blue), var(--green), transparent);
+  border-radius: 999px;
+}
+
+.diag-progress-track.is-active .diag-progress-bar {
+  animation: scanSweep 1.35s ease-in-out infinite;
+}
+
+.diag-panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.diag-inline-alert {
+  margin-bottom: 0;
+}
+
+.diag-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.diag-presets {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.diag-preset-chip {
+  padding: 3px 9px;
+  background: #0d1420;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: 0.74rem;
+  font-weight: 600;
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+}
+
+.diag-preset-chip:hover:not(:disabled) {
+  border-color: var(--blue);
+  color: #ffffff;
+  background: rgba(57, 148, 230, 0.12);
+}
+
+.diag-mono-input {
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+}
+
+.diag-form-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.diag-submit-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.diag-engine-hint {
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}
+
+.diag-run-btn {
+  min-height: 38px;
+  padding: 8px 14px;
+}
+
+.diag-run-btn:disabled {
+  opacity: 0.75;
+  cursor: wait;
+}
+
+.diag-results-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.diag-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(105px, 1fr));
+  gap: 8px;
+}
+
+.diag-kpi-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  background: #0d1420;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.diag-kpi-item span {
+  color: var(--text-muted);
+  font-size: 0.74rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.diag-kpi-item strong {
+  color: var(--text-primary);
+  font-size: 0.96rem;
+  font-weight: 700;
+}
+
+.diag-text-green {
+  color: var(--green) !important;
+}
+
+.diag-text-red {
+  color: var(--red) !important;
+}
+
+.diag-text-yellow {
+  color: var(--yellow) !important;
+}
+
+.diag-results-table-wrap {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: #090d16;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.diag-results-table td,
+.diag-results-table th {
+  padding: 9px 12px;
+  font-size: 0.82rem;
+}
+
+.diag-detail-cell {
+  color: var(--text-secondary) !important;
+  font-size: 0.8rem !important;
+}
+
+.diag-row-enter {
+  animation: diagRowEnter 0.18s ease-out both;
+}
+
+.diag-beacon-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-right: 6px;
+}
+
+.diag-beacon-online {
+  background: var(--green);
+  animation: beaconPulse 2.2s ease-in-out infinite;
+}
+
+.diag-beacon-offline {
+  background: var(--red);
+}
+
+.diag-host-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  background: #0d1420;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.diag-host-card.is-online {
+  border-color: rgba(0, 214, 160, 0.35);
+}
+
+.diag-host-card.is-offline {
+  border-color: rgba(240, 82, 112, 0.35);
+}
+
+.diag-host-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.diag-host-status-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.diag-host-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: var(--radius-md);
+}
+
+.diag-host-icon.is-online {
+  background: rgba(0, 214, 160, 0.14);
+  color: var(--green);
+}
+
+.diag-host-icon.is-offline {
+  background: rgba(240, 82, 112, 0.14);
+  color: var(--red);
+}
+
+.diag-host-badge-line {
+  display: flex;
+  align-items: center;
+  color: #ffffff;
+  font-size: 0.96rem;
+}
+
+.diag-host-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(38, 50, 68, 0.65);
+}
+
+.diag-host-metrics > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.diag-host-metrics span {
+  color: var(--text-muted);
+  font-size: 0.74rem;
+}
+
+.diag-host-metrics strong {
+  color: var(--text-primary);
+  font-size: 0.85rem;
+}
+
+.asset-diag-inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 5px;
+}
+
+.asset-diag-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 600;
+  animation: diagRowEnter 0.18s ease-out both;
+}
+
+.asset-diag-pill.is-online {
+  background: rgba(0, 214, 160, 0.12);
+  border: 1px solid rgba(0, 214, 160, 0.3);
+  color: var(--green);
+}
+
+.asset-diag-pill.is-offline {
+  background: rgba(240, 82, 112, 0.12);
+  border: 1px solid rgba(240, 82, 112, 0.3);
+  color: #f87171;
+}
+
+.asset-diag-pill.is-ports {
+  background: rgba(57, 148, 230, 0.12);
+  border: 1px solid rgba(57, 148, 230, 0.3);
+  color: #60a5fa;
+}
+
+.diag-action-btn {
+  transition: transform 0.14s ease, background-color 0.18s ease, border-color 0.18s ease;
+}
+
+.diag-action-btn:hover {
+  transform: translateY(-1px);
+}
+
+@media (max-width: 640px) {
+  .diag-form-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .modal-content,
+  .diag-row-enter,
+  .asset-diag-pill,
+  .diag-beacon-online,
+  .diag-progress-track.is-active .diag-progress-bar,
+  .is-spinning {
+    animation: none !important;
+  }
+
+  .diag-action-btn:hover {
+    transform: none;
   }
 }
