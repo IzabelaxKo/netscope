@@ -1,5 +1,6 @@
-import { useState } from 'react'
-import { X } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { Check, Copy, X } from 'lucide-react'
+import { formatScanResults, getScanTypeLabel } from '../../utils/scanReport.js'
 
 export function UserModal({ isOpen, onClose, onSave, initialData, isEdit }) {
   const [email, setEmail] = useState(initialData?.email || '')
@@ -325,11 +326,40 @@ export function ConfirmDialog({ isOpen, title, message, confirmText = 'Confirm',
 }
 
 export function ScanDetailsModal({ isOpen, onClose, scan }) {
+  const [copiedScanId, setCopiedScanId] = useState(null)
+  const report = useMemo(
+    () => (isOpen && scan ? formatScanResults(scan) : ''),
+    [isOpen, scan]
+  )
+
   if (!isOpen || !scan) return null
 
+  const copied = copiedScanId === scan.id
   const results = scan.results_json || null
   const isPortScan = results?.scan_type === 'port_scan'
   const isHostCheck = results?.scan_type === 'host_check'
+
+  const handleCopyReport = async () => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(report)
+      } else {
+        const textarea = document.createElement('textarea')
+        textarea.value = report
+        textarea.setAttribute('readonly', '')
+        textarea.style.position = 'fixed'
+        textarea.style.opacity = '0'
+        document.body.appendChild(textarea)
+        textarea.select()
+        document.execCommand('copy')
+        document.body.removeChild(textarea)
+      }
+      setCopiedScanId(scan.id)
+      window.setTimeout(() => setCopiedScanId(null), 2000)
+    } catch (err) {
+      console.error('Failed to copy scan report:', err)
+    }
+  }
 
   return (
     <div className="modal-overlay" role="dialog" aria-modal="true">
@@ -346,6 +376,10 @@ export function ScanDetailsModal({ isOpen, onClose, scan }) {
             <span className={`badge ${scan.status === 'completed' ? 'badge-green' : scan.status === 'failed' ? 'badge-red' : 'badge-yellow'}`}>
               {scan.status}
             </span>
+          </div>
+          <div>
+            <span style={{ color: 'var(--text-muted)' }}>Scan type: </span>
+            <span className="badge badge-blue">{getScanTypeLabel(scan)}</span>
           </div>
           <div>
             <span style={{ color: 'var(--text-muted)' }}>Asset ID: </span>
@@ -406,11 +440,27 @@ export function ScanDetailsModal({ isOpen, onClose, scan }) {
         )}
 
         <div>
-          <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
-            Results Output (JSON)
-          </label>
-          <pre className="json-pre-viewer">
-            {results ? JSON.stringify(results, null, 2) : 'No results recorded yet.'}
+          <div className="scan-report-header">
+            <span
+              id="scan-report-label"
+              style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)' }}
+            >
+              Scan report (plain text)
+            </span>
+            <button
+              className="action-btn action-btn-outline"
+              type="button"
+              onClick={handleCopyReport}
+            >
+              {copied ? <Check size={13} /> : <Copy size={13} />}
+              {copied ? 'Copied!' : 'Copy report'}
+            </button>
+          </div>
+          <pre
+            className="scan-report-viewer"
+            aria-labelledby="scan-report-label"
+          >
+            {report}
           </pre>
         </div>
         <div className="modal-actions" style={{ marginTop: '16px' }}>

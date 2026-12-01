@@ -9,6 +9,8 @@ import {
   AlertCircle,
   CheckCircle2,
   ArrowRight,
+  ShieldCheck,
+  Lock,
 } from 'lucide-react'
 import UsersTable from './admin/UsersTable.jsx'
 import AssetsTable from './admin/AssetsTable.jsx'
@@ -22,6 +24,7 @@ import {
   RequestAuthModal,
 } from './admin/Modals.jsx'
 import AssetDiagnosticsModal from './admin/AssetDiagnosticsModal.jsx'
+import { RESTRICTED_ASSET_TYPES, SCAN_CATALOG } from '../constants/scans.js'
 
 const API_BASE = 'http://127.0.0.1:5000'
 
@@ -193,6 +196,168 @@ function UserDashboardOverview({
             )}
           </div>
         </div>
+      </div>
+    </section>
+  )
+}
+
+// Catalog of scans shown in the overview. Scans marked with
+// `requiresVerification` are locked until a private page is verified, so new
+// diagnostics can be added to the shared catalog as they ship.
+function ScanCard({ scan, assets, authRequests, onRun, onAddAsset }) {
+  const [selectedAssetId, setSelectedAssetId] = useState('')
+  const selectedAsset =
+    assets.find((asset) => String(asset.id) === String(selectedAssetId)) || assets[0]
+
+  const selectedRequest = selectedAsset
+    ? authRequests.find((request) => request.asset_id === selectedAsset.id)
+    : null
+  const needsAuthorization =
+    selectedAsset &&
+    RESTRICTED_ASSET_TYPES.includes(selectedAsset.asset_type) &&
+    selectedRequest?.status !== 'accepted'
+
+  const Icon = scan.icon
+
+  return (
+    <article className="dashboard-scan-card">
+      <div className="dashboard-scan-card-top">
+        <span className={`dashboard-scan-icon dashboard-stat-icon-${scan.tone}`} aria-hidden="true">
+          <Icon size={18} />
+        </span>
+        <span className="badge badge-green">Available</span>
+      </div>
+      <h3>{scan.name}</h3>
+      <p>{scan.description}</p>
+
+      {assets.length ? (
+        <div className="dashboard-scan-actions">
+          <select
+            className="dashboard-scan-select"
+            aria-label={`Asset to use with ${scan.name}`}
+            value={selectedAsset ? String(selectedAsset.id) : ''}
+            onChange={(event) => setSelectedAssetId(event.target.value)}
+          >
+            {assets.map((asset) => (
+              <option key={asset.id} value={asset.id}>
+                {asset.name} · {asset.target}
+              </option>
+            ))}
+          </select>
+          <button
+            className="action-btn action-btn-primary dashboard-scan-run-btn"
+            type="button"
+            onClick={() => onRun(selectedAsset, scan.mode)}
+          >
+            {scan.actionLabel} <ArrowRight size={14} />
+          </button>
+          {needsAuthorization && (
+            <p className="dashboard-scan-hint">
+              <Lock size={12} /> Private page — ownership proof required before running.
+            </p>
+          )}
+        </div>
+      ) : (
+        <button className="dashboard-scan-link" type="button" onClick={onAddAsset}>
+          Add an asset to run this scan <ArrowRight size={14} />
+        </button>
+      )}
+    </article>
+  )
+}
+
+function ScansPossibleSection({
+  assets,
+  authRequests,
+  onRunScan,
+  onAddAsset,
+  onViewAuthorizations,
+}) {
+  const availableScans = SCAN_CATALOG.filter((scan) => !scan.requiresVerification)
+  const lockedScans = SCAN_CATALOG.filter((scan) => scan.requiresVerification)
+  const hasRestrictedAssets = assets.some((asset) =>
+    RESTRICTED_ASSET_TYPES.includes(asset.asset_type)
+  )
+  const verifiedAssets = assets.filter((asset) =>
+    authRequests.some(
+      (request) => request.asset_id === asset.id && request.status === 'accepted'
+    )
+  ).length
+
+  return (
+    <section className="dashboard-scan-section" aria-labelledby="dashboard-scans-title">
+      <div className="dashboard-scan-section-heading">
+        <div>
+          <p className="dashboard-eyebrow">Diagnostics</p>
+          <h2 id="dashboard-scans-title">Scans possible for you</h2>
+          <p>
+            Diagnostics you can run right now. Verified pages unlock additional scans as
+            they are added.
+          </p>
+        </div>
+        <span className="badge badge-blue">
+          {availableScans.length} available
+        </span>
+      </div>
+
+      <div className="dashboard-scan-grid">
+        {availableScans.map((scan) => (
+          <ScanCard
+            key={scan.id}
+            scan={scan}
+            assets={assets}
+            authRequests={authRequests}
+            onRun={onRunScan}
+            onAddAsset={onAddAsset}
+          />
+        ))}
+
+        {lockedScans.length ? (
+          lockedScans.map((scan) => {
+            const Icon = scan.icon
+            return (
+              <article className="dashboard-scan-card is-locked" key={scan.id}>
+                <div className="dashboard-scan-card-top">
+                  <span className="dashboard-scan-icon dashboard-scan-icon-locked" aria-hidden="true">
+                    <Icon size={18} />
+                  </span>
+                  <span className="badge badge-gray">Verification required</span>
+                </div>
+                <h3>{scan.name}</h3>
+                <p>{scan.description}</p>
+                <button className="dashboard-scan-link" type="button" onClick={onViewAuthorizations}>
+                  Verify a page to unlock <ArrowRight size={14} />
+                </button>
+              </article>
+            )
+          })
+        ) : (
+          <article className="dashboard-scan-card is-locked">
+            <div className="dashboard-scan-card-top">
+              <span className="dashboard-scan-icon dashboard-scan-icon-locked" aria-hidden="true">
+                <ShieldCheck size={18} />
+              </span>
+              <span className="badge badge-gray">Verification required</span>
+            </div>
+            <h3>More scans unlock with verification</h3>
+            <p>
+              {verifiedAssets
+                ? 'Your verified pages will unlock new diagnostics as they become available.'
+                : hasRestrictedAssets
+                  ? 'Verify ownership of a private page to unlock additional diagnostics as they ship.'
+                  : 'Add a private page and verify ownership to unlock additional diagnostics as they ship.'}
+            </p>
+            {hasRestrictedAssets || verifiedAssets ? (
+              <button className="dashboard-scan-link" type="button" onClick={onViewAuthorizations}>
+                Review authorizations <ArrowRight size={14} />
+              </button>
+            ) : (
+              <button className="dashboard-scan-link" type="button" onClick={onAddAsset}>
+                Add a private page <ArrowRight size={14} />
+              </button>
+            )}
+          </article>
+        )}
       </div>
     </section>
   )
@@ -678,15 +843,24 @@ export default function Dashboard({ isAdmin, currentUser }) {
             ))}
           </section>
         ) : activeTab === 'overview' ? (
-          <UserDashboardOverview
-            assets={assets}
-            authRequests={authRequests}
-            scanRuns={scanRuns}
-            onAddAsset={() => setAssetModal({ isOpen: true, isEdit: false, data: null })}
-            onViewAssets={() => setActiveTab('assets')}
-            onViewRequests={() => setActiveTab('requests')}
-            onViewActivity={() => setActiveTab('activity')}
-          />
+          <>
+            <UserDashboardOverview
+              assets={assets}
+              authRequests={authRequests}
+              scanRuns={scanRuns}
+              onAddAsset={() => setAssetModal({ isOpen: true, isEdit: false, data: null })}
+              onViewAssets={() => setActiveTab('assets')}
+              onViewRequests={() => setActiveTab('requests')}
+              onViewActivity={() => setActiveTab('activity')}
+            />
+            <ScansPossibleSection
+              assets={assets}
+              authRequests={authRequests}
+              onRunScan={handleOpenDiagnostics}
+              onAddAsset={() => setAssetModal({ isOpen: true, isEdit: false, data: null })}
+              onViewAuthorizations={() => setActiveTab('requests')}
+            />
+          </>
         ) : null}
 
         {/* MAIN CONTENT SECTIONS */}
@@ -712,8 +886,7 @@ export default function Dashboard({ isAdmin, currentUser }) {
                 onAdd={() => setAssetModal({ isOpen: true, isEdit: false, data: null })}
                 onEdit={(asset) => setAssetModal({ isOpen: true, isEdit: true, data: asset })}
                 onDelete={handleDeleteAsset}
-                onPortScan={(asset) => handleOpenDiagnostics(asset, 'port_scan')}
-                onHostCheck={(asset) => handleOpenDiagnostics(asset, 'host_check')}
+                onRunScan={handleOpenDiagnostics}
                 onRequestAuth={!isAdmin ? (asset) => setRequestAuthModal({ isOpen: true, preselectedAssetId: asset.id }) : undefined}
               />
             </DashboardPanel>

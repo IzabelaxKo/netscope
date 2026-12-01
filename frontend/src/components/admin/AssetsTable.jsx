@@ -4,11 +4,10 @@ import {
   Trash2,
   Plus,
   Search,
-  Radar,
-  Activity,
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react'
+import ScanMenu from './ScanMenu.jsx'
 
 export default function AssetsTable({
   assets = [],
@@ -19,8 +18,7 @@ export default function AssetsTable({
   onEdit,
   onDelete,
   onAdd,
-  onPortScan,
-  onHostCheck,
+  onRunScan,
   onRequestAuth,
 }) {
   const [search, setSearch] = useState('')
@@ -71,7 +69,7 @@ export default function AssetsTable({
               <th>Target</th>
               <th>Type</th>
               {isAdmin ? <th>Owner</th> : <th>Authorization Proof</th>}
-              <th style={{ textAlign: 'right', width: '320px' }}>Actions</th>
+              <th style={{ textAlign: 'right', width: '280px' }}>Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -149,25 +147,12 @@ export default function AssetsTable({
                     )}
                     <td>
                       <div className="table-cell-actions" style={{ justifyContent: 'flex-end' }}>
-                        {onHostCheck && (
-                          <button
-                            className="action-btn action-btn-outline diag-action-btn"
-                            type="button"
-                            onClick={() => onHostCheck(asset)}
-                            title={needsAuthPrompt ? 'Authorization required before host check' : 'Check host availability'}
-                          >
-                            <Activity size={13} /> Host Check
-                          </button>
-                        )}
-                        {onPortScan && (
-                          <button
-                            className="action-btn action-btn-success diag-action-btn"
-                            type="button"
-                            onClick={() => onPortScan(asset)}
-                            title={needsAuthPrompt ? 'Authorization required before port scan' : 'Run TCP port scan'}
-                          >
-                            <Radar size={13} /> Port Scan
-                          </button>
+                        {onRunScan && (
+                          <ScanMenu
+                            asset={asset}
+                            needsAuth={needsAuthPrompt}
+                            onRunScan={onRunScan}
+                          />
                         )}
                         {!isAdmin && isPrivate && authInfo?.status !== 'accepted' && onRequestAuth && (
                           <button

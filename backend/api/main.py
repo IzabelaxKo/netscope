@@ -11,6 +11,7 @@ from enpoints.users_endpoints import *
 from enpoints.admin_endpoints import *
 from enpoints.assets_endpoints import *
 from enpoints.user_endpoints import *
+from enpoints.diagnostics_endpoints import *
 
 if __name__ == '__main__':
 	with app.app_context():

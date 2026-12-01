@@ -1,0 +1,239 @@
+import datetime
+import os
+import sys
+from urllib.parse import urlparse
+
+from config import app, db
+from enpoints.users_endpoints import token_required
+from flask import jsonify, request
+from models import Asset, AuthorizationRequest, ScanRun
+from sqlalchemy.orm.attributes import flag_modified
+
+_CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
+_BACKEND_DIR = os.path.abspath(os.path.join(_CURRENT_DIR, '..', '..'))
+_ENGINE_DIR = os.path.join(_BACKEND_DIR, 'engine')
+
+for _engine_path in (_BACKEND_DIR, _ENGINE_DIR):
+    if _engine_path not in sys.path:
+        sys.path.insert(0, _engine_path)
+
+from engine.port_scanner import (
+    _validate_ports,
+    _validate_target,
+    _validate_timeout,
+    scan_ports,
+)
+from host_checker import HostChecker
+
+DEFAULT_PORT_SCAN_PORTS = [22, 80, 443, 8080]
+DEFAULT_HOST_CHECK_PORTS = [80, 443, 22, 8080]
+MAX_SCAN_NAME_LENGTH = 120
+
+
+def _validate_scan_name(raw_name) -> str | None:
+    """Validate an optional user-supplied scan name."""
+    if raw_name is None:
+        return None
+    if not isinstance(raw_name, str):
+        raise ValueError('Scan name must be a string.')
+    cleaned = raw_name.strip()
+    if len(cleaned) > MAX_SCAN_NAME_LENGTH:
+        raise ValueError(f'Scan name must be at most {MAX_SCAN_NAME_LENGTH} characters.')
+    return cleaned or None
+
+
+def _extract_scannable_target(raw_target: str) -> str:
+    """Extract an IP or hostname from an asset target, supporting http/https URLs."""
+    if not isinstance(raw_target, str) or not raw_target.strip():
+        raise ValueError('Asset target is empty or invalid.')
+
+    cleaned = raw_target.strip()
+    if '://' in cleaned:
+        parsed = urlparse(cleaned)
+        if parsed.scheme.lower() not in ('http', 'https') or not parsed.hostname:
+            raise ValueError(f'Unsupported target URL: {raw_target!r}')
+        return parsed.hostname
+
+    return cleaned
+
+
+def _authorize_asset_scan(current_user, asset: Asset):
+    """Ensure the caller is permitted to run diagnostics on the target asset."""
+    if current_user.role != 'admin':
+        if asset.user_id != current_user.id:
+            return jsonify({'error': 'You do not have permission to diagnose this asset.'}), 403
+
+        if asset.asset_type in ('private_page', 'private', 'internal'):
+            auth = AuthorizationRequest.query.filter_by(asset_id=asset.id, status='accepted').first()
+            if not auth:
+                return (
+                    jsonify(
+                        {
+                            'error': (
+                                'Authorization required. Physical ownership proof has not been '
+                                'accepted for this private page.'
+                            )
+                        }
+                    ),
+                    403,
+                )
+
+    return None
+
+
+@app.route('/assets/<int:asset_id>/port_scan', methods=['POST'])
+@token_required
+def run_asset_port_scan(current_user, asset_id: int):
+    """Run a TCP port scan against an asset using network_engine.port_scanner."""
+    asset = db.session.get(Asset, asset_id)
+    if not asset:
+        return jsonify({'error': 'Asset not found.'}), 404
+
+    auth_error = _authorize_asset_scan(current_user, asset)
+    if auth_error:
+        return auth_error
+
+    raw_data = request.get_json(silent=True)
+    if request.data and raw_data is None:
+        return jsonify({'error': 'Request body must be valid JSON.'}), 400
+    data = raw_data if isinstance(raw_data, dict) else {}
+
+    ports = data.get('ports', DEFAULT_PORT_SCAN_PORTS)
+    timeout = data.get('timeout', 1.0)
+    max_workers = data.get('max_workers', 20)
+
+    try:
+        scan_name = _validate_scan_name(data.get('scan_name'))
+        scannable_target = _extract_scannable_target(asset.target)
+        scan_result = scan_ports(
+            scannable_target,
+            ports,
+            timeout=timeout,
+            max_workers=max_workers,
+        )
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
+
+    now = datetime.datetime.now(datetime.UTC)
+    results_payload = {
+        'scan_type': 'port_scan',
+        'scan_name': scan_name,
+        'asset_id': asset.id,
+        'asset_name': asset.name,
+        'asset_type': asset.asset_type,
+        'raw_target': asset.target,
+        'scanned_at': now.isoformat(),
+        **scan_result,
+    }
+
+    scan_run = ScanRun(
+        asset_id=asset.id,
+        user_id=current_user.id,
+        status='failed' if scan_result.get('error') else 'completed',
+        results_json=results_payload,
+        created_at=now,
+        completed_at=datetime.datetime.now(datetime.UTC),
+    )
+    db.session.add(scan_run)
+    db.session.commit()
+
+    return jsonify({'scan_run': scan_run.to_json(), 'result': results_payload}), 200
+
+
+@app.route('/assets/<int:asset_id>/host_check', methods=['POST'])
+@token_required
+def run_asset_host_check(current_user, asset_id: int):
+    """Check host availability for an asset using backend.engine.host_checker."""
+    asset = db.session.get(Asset, asset_id)
+    if not asset:
+        return jsonify({'error': 'Asset not found.'}), 404
+
+    auth_error = _authorize_asset_scan(current_user, asset)
+    if auth_error:
+        return auth_error
+
+    raw_data = request.get_json(silent=True)
+    if request.data and raw_data is None:
+        return jsonify({'error': 'Request body must be valid JSON.'}), 400
+    data = raw_data if isinstance(raw_data, dict) else {}
+
+    ports = data.get('ports', DEFAULT_HOST_CHECK_PORTS)
+    timeout = data.get('timeout', 2.0)
+
+    try:
+        scan_name = _validate_scan_name(data.get('scan_name'))
+        scannable_target = _extract_scannable_target(asset.target)
+        normalized_target, _ = _validate_target(scannable_target)
+        validated_ports = _validate_ports(ports)
+        validated_timeout = _validate_timeout(timeout)
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
+
+    now = datetime.datetime.now(datetime.UTC)
+    checker = HostChecker(ports=validated_ports)
+    is_online, elapsed_seconds = checker.check_host_availability(
+        normalized_target,
+        timeout=validated_timeout,
+    )
+
+    results_payload = {
+        'scan_type': 'host_check',
+        'scan_name': scan_name,
+        'asset_id': asset.id,
+        'asset_name': asset.name,
+        'asset_type': asset.asset_type,
+        'raw_target': asset.target,
+        'target': normalized_target,
+        'online': bool(is_online),
+        'status': 'Online' if is_online else 'Offline',
+        'probe_ports': validated_ports,
+        'timeout': validated_timeout,
+        'response_time_ms': round(elapsed_seconds * 1000.0, 3),
+        'checked_at': now.isoformat(),
+    }
+
+    scan_run = ScanRun(
+        asset_id=asset.id,
+        user_id=current_user.id,
+        status='completed',
+        results_json=results_payload,
+        created_at=now,
+        completed_at=datetime.datetime.now(datetime.UTC),
+    )
+    db.session.add(scan_run)
+    db.session.commit()
+
+    return jsonify({'scan_run': scan_run.to_json(), 'result': results_payload}), 200
+
+
+@app.route('/scan_runs/<int:scan_id>/name', methods=['POST', 'PATCH'])
+@token_required
+def rename_scan_run(current_user, scan_id: int):
+    """Assign or update a custom name for a scan run."""
+    scan_run = db.session.get(ScanRun, scan_id)
+    if not scan_run:
+        return jsonify({'error': 'Scan run not found.'}), 404
+
+    if current_user.role != 'admin' and scan_run.user_id != current_user.id:
+        return jsonify({'error': 'You do not have permission to rename this scan run.'}), 403
+
+    raw_data = request.get_json(silent=True)
+    if not isinstance(raw_data, dict) or 'name' not in raw_data:
+        return jsonify({'error': 'A JSON object with a "name" field is required.'}), 400
+
+    try:
+        cleaned_name = _validate_scan_name(raw_data.get('name'))
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
+
+    updated_results = dict(scan_run.results_json) if isinstance(scan_run.results_json, dict) else {}
+    if cleaned_name is None:
+        updated_results.pop('scan_name', None)
+    else:
+        updated_results['scan_name'] = cleaned_name
+
+    scan_run.results_json = updated_results
+    flag_modified(scan_run, 'results_json')
+    db.session.commit()
+
+    return jsonify(scan_run.to_json()), 200

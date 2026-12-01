@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Search, Activity, FileText, Play } from 'lucide-react'
+import { getScanType, getScanTypeLabel } from '../../utils/scanReport.js'
 
 export default function ScanRunsTable({
   scanRuns = [],
@@ -15,12 +16,26 @@ export default function ScanRunsTable({
     return asset ? `${asset.name} (#${assetId})` : `Asset #${assetId}`
   }
 
-  const filteredScans = scanRuns.filter((s) =>
-    s.status.toLowerCase().includes(search.toLowerCase()) ||
-    String(s.id).includes(search) ||
-    String(s.asset_id).includes(search) ||
-    String(s.user_id).includes(search)
+  const filteredScans = scanRuns.filter(
+    (s) =>
+      s.status.toLowerCase().includes(search.toLowerCase()) ||
+      getScanTypeLabel(s).toLowerCase().includes(search.toLowerCase()) ||
+      String(s.results_json?.scan_name || '').toLowerCase().includes(search.toLowerCase()) ||
+      String(s.id).includes(search) ||
+      String(s.asset_id).includes(search) ||
+      String(s.user_id).includes(search)
   )
+
+  const getScanTypeBadge = (scan) => {
+    switch (getScanType(scan)) {
+      case 'port_scan':
+        return 'badge-blue'
+      case 'host_check':
+        return 'badge-green'
+      default:
+        return 'badge-gray'
+    }
+  }
 
   const getStatusBadge = (status) => {
     switch (status) {
@@ -67,6 +82,7 @@ export default function ScanRunsTable({
             <tr>
               <th style={{ width: '60px' }}>ID</th>
               <th>Target Asset</th>
+              <th>Scan Type</th>
               {isAdmin && <th>Initiated By</th>}
               <th>Status</th>
               <th>Started</th>
@@ -77,7 +93,7 @@ export default function ScanRunsTable({
           <tbody>
             {filteredScans.length === 0 ? (
               <tr>
-                <td colSpan={isAdmin ? 7 : 6} className="dashboard-empty-state">
+                <td colSpan={isAdmin ? 8 : 7} className="dashboard-empty-state">
                   {scanRuns.length === 0
                     ? !isAdmin
                       ? 'No scan runs initiated yet. Select an asset to run a security scan.'
@@ -90,6 +106,14 @@ export default function ScanRunsTable({
                 <tr key={scan.id}>
                   <td className="table-cell-mono">#{scan.id}</td>
                   <td style={{ fontWeight: 500 }}>{getAssetName(scan.asset_id)}</td>
+                  <td>
+                    <span
+                      className={`badge ${getScanTypeBadge(scan)}`}
+                      title={scan.results_json?.scan_name || undefined}
+                    >
+                      {getScanTypeLabel(scan)}
+                    </span>
+                  </td>
                   {isAdmin && <td className="table-cell-mono">User #{scan.user_id}</td>}
                   <td>
                     <span className={`badge ${getStatusBadge(scan.status)}`}>
@@ -108,7 +132,7 @@ export default function ScanRunsTable({
                         className="action-btn action-btn-outline"
                         type="button"
                         onClick={() => onViewDetails(scan)}
-                        title="View scan details and JSON results"
+                        title="View plain-text scan report"
                       >
                         <FileText size={13} /> View
                       </button>

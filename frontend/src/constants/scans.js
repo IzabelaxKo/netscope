@@ -1,0 +1,31 @@
+import { Activity, Radar } from 'lucide-react'
+
+// Single source of truth for the scans offered in the UI.
+// - `requiresVerification: true` locks a scan until a private page is verified.
+// - `mode` is the diagnostics mode passed to the asset diagnostics modal.
+// Add new scans here and they appear in both the dashboard overview and the
+// per-asset "Scans" menu automatically.
+export const SCAN_CATALOG = [
+  {
+    id: 'port_scan',
+    mode: 'port_scan',
+    name: 'Port Scanner',
+    description: 'Probe TCP ports to see which services are exposed.',
+    icon: Radar,
+    tone: 'info',
+    actionLabel: 'Run scan',
+    requiresVerification: false,
+  },
+  {
+    id: 'host_check',
+    mode: 'host_check',
+    name: 'Host Checker',
+    description: 'Confirm a host is reachable and measure response time.',
+    icon: Activity,
+    tone: 'success',
+    actionLabel: 'Check host',
+    requiresVerification: false,
+  },
+]
+
+export const RESTRICTED_ASSET_TYPES = ['private_page', 'private', 'internal']
