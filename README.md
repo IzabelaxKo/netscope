@@ -22,7 +22,7 @@ Przykładowe użycie: użytkownik dodaje do aplikacji urządzenie ze swojej siec
 
 ## 3. Technologie i dane
 
-- **Frontend:** React, TypeScript, Vite.
+- **Frontend:** React, JavaScript, Vite.
 - **Backend:** Python, Flask.
 - **Baza danych:** SQLite, SQLAlchemy.
 - **Analiza sieci:** Python Socket, Scapy, dnspython, HTTPX, SSL.
