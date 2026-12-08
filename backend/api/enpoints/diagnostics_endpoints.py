@@ -1,6 +1,9 @@
 import datetime
+import ipaddress
 import os
 import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
 
 from config import app, db
@@ -18,9 +21,11 @@ for _engine_path in (_BACKEND_DIR, _ENGINE_DIR):
         sys.path.insert(0, _engine_path)
 
 from engine.dns_lookup import lookup_dns
+from engine.full_scan import run_full_scan
 from engine.host_checker import HostChecker
 from engine.http_checker import check_http
 from engine.port_scanner import (
+    _validate_max_workers,
     _validate_ports,
     _validate_target,
     _validate_timeout,
@@ -31,6 +36,14 @@ from engine.tls_checker import check_tls
 DEFAULT_PORT_SCAN_PORTS = [22, 80, 443, 8080]
 DEFAULT_HOST_CHECK_PORTS = [80, 443, 22, 8080]
 MAX_SCAN_NAME_LENGTH = 120
+FULL_SCAN_MODULES = (
+    "port_scan",
+    "host_check",
+    "dns_lookup",
+    "http_check",
+    "tls_check",
+    "host_discovery",
+)
 
 
 def _validate_scan_name(raw_name) -> str | None:
@@ -240,7 +253,6 @@ def run_asset_dns_lookup(current_user, asset_id: int):
     if request.data and raw_data is None:
         return jsonify({'error': 'Request body must be valid JSON.'}), 400
     data = raw_data if isinstance(raw_data, dict) else {}
-
     timeout = data.get('timeout', 3.0)
 
     try:
@@ -434,6 +446,72 @@ def run_asset_host_discovery(current_user, asset_id: int):
         asset_id=asset.id,
         user_id=current_user.id,
         status='failed' if discovery_result.get('error') else 'completed',
+        results_json=results_payload,
+        created_at=now,
+        completed_at=datetime.datetime.now(datetime.UTC),
+    )
+    db.session.add(scan_run)
+    db.session.commit()
+
+    return jsonify({'scan_run': scan_run.to_json(), 'result': results_payload}), 200
+
+
+@app.route('/assets/<int:asset_id>/full_scan', methods=['POST'])
+@token_required
+def run_asset_full_scan(current_user, asset_id: int):
+    """Run all applicable diagnostic modules against an asset."""
+    asset = db.session.get(Asset, asset_id)
+    if not asset:
+        return jsonify({'error': 'Asset not found.'}), 404
+
+    auth_error = _authorize_asset_scan(current_user, asset)
+    if auth_error:
+        return auth_error
+
+    raw_data = request.get_json(silent=True)
+    if request.data and raw_data is None:
+        return jsonify({'error': 'Request body must be valid JSON.'}), 400
+    data = raw_data if isinstance(raw_data, dict) else {}
+
+    ports = data.get('ports', DEFAULT_PORT_SCAN_PORTS)
+    probe_ports = data.get('probe_ports', DEFAULT_HOST_CHECK_PORTS)
+    tls_port = data.get('tls_port', 443)
+    url = data.get('url')
+    network = data.get('network')
+    timeout = data.get('timeout', 3.0)
+    max_workers = data.get('max_workers', 20)
+
+    try:
+        scan_name = _validate_scan_name(data.get('scan_name'))
+        full_result = run_full_scan(
+            asset.target,
+            ports=ports,
+            probe_ports=probe_ports,
+            tls_port=tls_port,
+            url=url,
+            network=network,
+            timeout=timeout,
+            max_workers=max_workers,
+        )
+    except (TypeError, ValueError) as exc:
+        return jsonify({'error': str(exc)}), 400
+
+    now = datetime.datetime.now(datetime.UTC)
+    results_payload = {
+        'scan_type': 'full_scan',
+        'scan_name': scan_name,
+        'asset_id': asset.id,
+        'asset_name': asset.name,
+        'asset_type': asset.asset_type,
+        'raw_target': asset.target,
+        'scanned_at': now.isoformat(),
+        **full_result,
+    }
+
+    scan_run = ScanRun(
+        asset_id=asset.id,
+        user_id=current_user.id,
+        status='failed' if full_result.get('error') else 'completed',
         results_json=results_payload,
         created_at=now,
         completed_at=datetime.datetime.now(datetime.UTC),
