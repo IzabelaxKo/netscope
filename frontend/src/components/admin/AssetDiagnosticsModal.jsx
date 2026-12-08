@@ -3,6 +3,7 @@ import {
   X,
   Radar,
   Activity,
+  Globe,
   Loader2,
   CheckCircle2,
   AlertCircle,
@@ -13,6 +14,7 @@ import {
 } from 'lucide-react'
 import {
   parsePortsInput,
+  runAssetDnsLookup,
   runAssetHostCheck,
   runAssetPortScan,
 } from '../../api/diagnostics.js'
@@ -59,6 +61,12 @@ export default function AssetDiagnosticsModal({
   const [isCheckingHost, setIsCheckingHost] = useState(false)
   const [hostError, setHostError] = useState('')
   const [hostResult, setHostResult] = useState(initialResults?.hostCheck || null)
+
+  // DNS lookup inputs & state
+  const [dnsTimeout, setDnsTimeout] = useState('3.0')
+  const [isLookingUpDns, setIsLookingUpDns] = useState(false)
+  const [dnsError, setDnsError] = useState('')
+  const [dnsResult, setDnsResult] = useState(initialResults?.dnsLookup || null)
 
   if (!isOpen || !asset) return null
 
@@ -131,7 +139,31 @@ export default function AssetDiagnosticsModal({
     }
   }
 
-  const isBusy = isScanningPorts || isCheckingHost
+  const handleRunDnsLookup = async (e) => {
+    e.preventDefault()
+    setDnsError('')
+
+    const parsedTimeout = Number(dnsTimeout)
+    if (!Number.isFinite(parsedTimeout) || parsedTimeout < 0.1 || parsedTimeout > 5.0) {
+      setDnsError('Timeout must be between 0.1 and 5.0 seconds.')
+      return
+    }
+
+    setIsLookingUpDns(true)
+    try {
+      const response = await runAssetDnsLookup(asset.id, {
+        timeout: parsedTimeout,
+      })
+      setDnsResult(response.result)
+      onScanComplete?.(asset, 'dns_lookup', response.result)
+    } catch (err) {
+      setDnsError(err instanceof Error ? err.message : 'DNS lookup failed.')
+    } finally {
+      setIsLookingUpDns(false)
+    }
+  }
+
+  const isBusy = isScanningPorts || isCheckingHost || isLookingUpDns
 
   return (
     <div className="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="diag-modal-title" onClick={onClose}>
@@ -169,6 +201,16 @@ export default function AssetDiagnosticsModal({
           >
             <Activity size={15} />
             <span>Host Checker</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'dns_lookup'}
+            className={`diag-mode-tab ${mode === 'dns_lookup' ? 'is-active' : ''}`}
+            onClick={() => setMode('dns_lookup')}
+          >
+            <Globe size={15} />
+            <span>DNS Lookup</span>
           </button>
         </div>
 
@@ -354,7 +396,7 @@ export default function AssetDiagnosticsModal({
               </div>
             )}
           </div>
-        ) : (
+        ) : mode === 'host_check' ? (
           <div role="tabpanel" className="diag-panel-body">
             <form className="modal-form" onSubmit={handleRunHostCheck}>
               {hostError && (
@@ -487,6 +529,155 @@ export default function AssetDiagnosticsModal({
                       <strong className="table-cell-mono">{hostResult.timeout}s</strong>
                     </div>
                   </div>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div role="tabpanel" className="diag-panel-body">
+            <form className="modal-form" onSubmit={handleRunDnsLookup}>
+              {dnsError && (
+                <div className="dashboard-alert dashboard-alert-error diag-inline-alert" role="alert">
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                    <AlertCircle size={15} />
+                    {dnsError}
+                  </span>
+                </div>
+              )}
+
+              <div className="modal-form-group">
+                <label htmlFor="diag-dns-timeout">Query Timeout (0.1–5.0s)</label>
+                <input
+                  id="diag-dns-timeout"
+                  className="diag-mono-input"
+                  type="number"
+                  step="0.1"
+                  min="0.1"
+                  max="5.0"
+                  value={dnsTimeout}
+                  onChange={(e) => {
+                    setDnsTimeout(e.target.value)
+                    setDnsError('')
+                  }}
+                  disabled={isLookingUpDns}
+                  required
+                />
+              </div>
+
+              <div className="diag-submit-row">
+                <span className="diag-engine-hint">
+                  Engine: <code className="table-cell-mono">backend.engine.dns_lookup</code>
+                </span>
+                <button
+                  className="action-btn action-btn-primary diag-run-btn"
+                  type="submit"
+                  disabled={isLookingUpDns}
+                >
+                  {isLookingUpDns ? (
+                    <>
+                      <Loader2 size={14} className="is-spinning" />
+                      Looking up DNS...
+                    </>
+                  ) : (
+                    <>
+                      <Globe size={14} />
+                      Run DNS Lookup
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+
+            {dnsResult && (
+              <div className="diag-results-section diag-row-enter" aria-live="polite">
+                {dnsResult.error && (
+                  <div className="dashboard-alert dashboard-alert-error diag-inline-alert" role="alert">
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                      <AlertCircle size={15} />
+                      {dnsResult.error}
+                    </span>
+                  </div>
+                )}
+
+                <div className="diag-kpi-strip">
+                  <div className="diag-kpi-item">
+                    <span>Domain</span>
+                    <strong className="table-cell-mono">{dnsResult.domain || '—'}</strong>
+                  </div>
+                  <div className="diag-kpi-item">
+                    <span>Record types</span>
+                    <strong className="table-cell-mono">
+                      {Object.keys(dnsResult.records || {}).length}
+                    </strong>
+                  </div>
+                  <div className="diag-kpi-item">
+                    <span>Duration</span>
+                    <strong className="table-cell-mono">{dnsResult.duration_ms ?? '—'} ms</strong>
+                  </div>
+                </div>
+
+                <div className="dashboard-table-container diag-results-table-wrap">
+                  <table className="dashboard-table diag-results-table">
+                    <thead>
+                      <tr>
+                        <th>Type</th>
+                        <th>Value</th>
+                        <th>TTL</th>
+                        <th>Details</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(() => {
+                        const recordTypes = ['A', 'AAAA', 'MX', 'NS', 'CNAME', 'TXT']
+                        const records = dnsResult.records || {}
+                        const errors = dnsResult.errors || {}
+                        const rows = []
+
+                        recordTypes.forEach((type) => {
+                          const entries = Array.isArray(records[type]) ? records[type] : []
+                          if (entries.length === 0) {
+                            rows.push({
+                              key: `${type}-empty`,
+                              type,
+                              value: errors[type] ? '—' : '(no records)',
+                              ttl: '—',
+                              details: errors[type] || 'No records returned',
+                              isError: Boolean(errors[type]),
+                            })
+                            return
+                          }
+                          entries.forEach((entry, index) => {
+                            rows.push({
+                              key: `${type}-${index}-${entry.value}`,
+                              type,
+                              value: entry.value ?? '—',
+                              ttl: entry.ttl ?? '—',
+                              details:
+                                type === 'MX' && entry.priority !== undefined
+                                  ? `priority ${entry.priority}`
+                                  : 'Record resolved',
+                              isError: false,
+                            })
+                          })
+                        })
+
+                        return rows.map((row, idx) => (
+                          <tr
+                            key={row.key}
+                            className="diag-row-enter"
+                            style={{ animationDelay: `${Math.min(idx * 24, 280)}ms` }}
+                          >
+                            <td className="table-cell-mono">{row.type}</td>
+                            <td className="table-cell-mono" style={{ wordBreak: 'break-word' }}>{row.value}</td>
+                            <td className="table-cell-mono">{row.ttl}</td>
+                            <td className={`diag-detail-cell ${row.isError ? 'diag-text-yellow' : ''}`}>
+                              {row.details}
+                            </td>
+                          </tr>
+                        ))
+                      })()}
+                    </tbody>
+                  </table>
                 </div>
               </div>
             )}

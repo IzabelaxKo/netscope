@@ -738,7 +738,11 @@ export default function Dashboard({ isAdmin, currentUser }) {
       ...prev,
       [asset.id]: {
         ...prev[asset.id],
-        ...(mode === 'port_scan' ? { portScan: result } : { hostCheck: result }),
+        ...(mode === 'port_scan'
+          ? { portScan: result }
+          : mode === 'host_check'
+            ? { hostCheck: result }
+            : { dnsLookup: result }),
       },
     }))
 
@@ -746,10 +750,19 @@ export default function Dashboard({ isAdmin, currentUser }) {
       const openCount = result?.summary?.open ?? 0
       const totalCount = result?.summary?.total ?? 0
       showAlert(`Port scan finished for "${asset.name}": ${openCount}/${totalCount} open.`)
-    } else {
+    } else if (mode === 'host_check') {
       showAlert(
         `Host check for "${asset.name}": ${result?.online ? 'Online' : 'Offline'} (${result?.response_time_ms ?? 0} ms).`,
         result?.online ? 'success' : 'error'
+      )
+    } else {
+      const recordCount = Object.values(result?.records || {}).reduce(
+        (sum, items) => sum + (Array.isArray(items) ? items.length : 0),
+        0
+      )
+      showAlert(
+        `DNS lookup finished for "${asset.name}": ${recordCount} record(s) found.`,
+        result?.error ? 'error' : 'success'
       )
     }
 

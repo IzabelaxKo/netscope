@@ -1,4 +1,4 @@
-import { Activity, Radar } from 'lucide-react'
+import { Activity, Globe, Radar } from 'lucide-react'
 
 // Single source of truth for the scans offered in the UI.
 // - `requiresVerification: true` locks a scan until a private page is verified.
@@ -24,6 +24,16 @@ export const SCAN_CATALOG = [
     icon: Activity,
     tone: 'success',
     actionLabel: 'Check host',
+    requiresVerification: false,
+  },
+  {
+    id: 'dns_lookup',
+    mode: 'dns_lookup',
+    name: 'DNS Lookup',
+    description: 'Resolve A, AAAA, MX, NS, CNAME and TXT records for a domain.',
+    icon: Globe,
+    tone: 'info',
+    actionLabel: 'Run lookup',
     requiresVerification: false,
   },
 ]

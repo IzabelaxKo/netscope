@@ -88,3 +88,9 @@ export function runAssetHostCheck(assetId, { ports, timeout }) {
     timeout,
   })
 }
+
+export function runAssetDnsLookup(assetId, { timeout }) {
+  return postDiagnostics(`/assets/${assetId}/dns_lookup`, {
+    timeout,
+  })
+}

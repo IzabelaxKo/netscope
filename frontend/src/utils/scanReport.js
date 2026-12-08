@@ -110,6 +110,43 @@ function formatHostCheck(lines, results) {
   }
 }
 
+function formatDnsLookup(lines, results) {
+  if (results.error) {
+    lines.push(`Error: ${results.error}`)
+  }
+  pushSection(lines, 'DNS lookup')
+  lines.push(`Domain: ${results.domain || results.target || '—'}`)
+  lines.push(`Duration: ${formatMs(results.duration_ms)}`)
+
+  const records = results.records && typeof results.records === 'object' ? results.records : {}
+  const recordTypes = ['A', 'AAAA', 'MX', 'NS', 'CNAME', 'TXT']
+
+  recordTypes.forEach((type) => {
+    pushSection(lines, `${type} records`)
+    const entries = Array.isArray(records[type]) ? records[type] : []
+    if (!entries.length) {
+      lines.push('(none)')
+      return
+    }
+    entries.forEach((entry) => {
+      if (type === 'MX') {
+        lines.push(`${entry.priority ?? '-'} ${entry.value} (TTL ${entry.ttl ?? '-'})`)
+      } else {
+        lines.push(`${entry.value} (TTL ${entry.ttl ?? '-'})`)
+      }
+    })
+  })
+
+  const errors = results.errors && typeof results.errors === 'object' ? results.errors : {}
+  const errorEntries = Object.entries(errors)
+  if (errorEntries.length) {
+    pushSection(lines, 'Lookup warnings')
+    errorEntries.forEach(([type, message]) => {
+      lines.push(`${type}: ${message}`)
+    })
+  }
+}
+
 function flattenValue(value, prefix, lines) {
   if (value === null || value === undefined) {
     lines.push(`${prefix}: —`)
@@ -181,6 +218,8 @@ export function formatScanResults(scan) {
     formatPortScan(lines, results)
   } else if (type === 'host_check') {
     formatHostCheck(lines, results)
+  } else if (type === 'dns_lookup') {
+    formatDnsLookup(lines, results)
   } else {
     pushSection(lines, 'Results')
     flattenValue(results, '', lines)
