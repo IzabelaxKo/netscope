@@ -182,6 +182,44 @@ function formatHttpCheck(lines, results) {
   }
 }
 
+function formatTlsCheck(lines, results) {
+  if (results.error) {
+    lines.push(`Error: ${results.error}`)
+  }
+  pushSection(lines, 'TLS check')
+  lines.push(`Hostname: ${results.hostname || '—'}`)
+  lines.push(`Port: ${results.port ?? '—'}`)
+  lines.push(`Valid: ${results.valid === true ? 'Yes' : results.valid === false ? 'No' : '—'}`)
+  lines.push(`TLS version: ${results.tls_version || '—'}`)
+  lines.push(`Expires at: ${results.expires_at || '—'}`)
+  lines.push(`Days until expiry: ${results.days_until_expiry ?? '—'}`)
+  lines.push(`Response time: ${formatMs(results.response_time_ms)}`)
+
+  const subject = results.subject && typeof results.subject === 'object' ? results.subject : null
+  pushSection(lines, 'Subject')
+  if (!subject || Object.keys(subject).length === 0) {
+    lines.push('(none)')
+  } else {
+    Object.entries(subject).forEach(([key, value]) => lines.push(`${key}: ${value}`))
+  }
+
+  const issuer = results.issuer && typeof results.issuer === 'object' ? results.issuer : null
+  pushSection(lines, 'Issuer')
+  if (!issuer || Object.keys(issuer).length === 0) {
+    lines.push('(none)')
+  } else {
+    Object.entries(issuer).forEach(([key, value]) => lines.push(`${key}: ${value}`))
+  }
+
+  const san = Array.isArray(results.san) ? results.san : []
+  pushSection(lines, 'Subject Alternative Names')
+  if (!san.length) {
+    lines.push('(none)')
+  } else {
+    san.forEach((value) => lines.push(value))
+  }
+}
+
 function flattenValue(value, prefix, lines) {
   if (value === null || value === undefined) {
     lines.push(`${prefix}: —`)
@@ -257,6 +295,8 @@ export function formatScanResults(scan) {
     formatDnsLookup(lines, results)
   } else if (type === 'http_check') {
     formatHttpCheck(lines, results)
+  } else if (type === 'tls_check') {
+    formatTlsCheck(lines, results)
   } else {
     pushSection(lines, 'Results')
     flattenValue(results, '', lines)

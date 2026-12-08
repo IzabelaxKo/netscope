@@ -101,3 +101,10 @@ export function runAssetHttpCheck(assetId, { url, timeout }) {
     timeout,
   })
 }
+
+export function runAssetTlsCheck(assetId, { port, timeout }) {
+  return postDiagnostics(`/assets/${assetId}/tls_check`, {
+    port,
+    timeout,
+  })
+}

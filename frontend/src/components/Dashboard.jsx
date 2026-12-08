@@ -744,7 +744,9 @@ export default function Dashboard({ isAdmin, currentUser }) {
             ? { hostCheck: result }
             : mode === 'dns_lookup'
               ? { dnsLookup: result }
-              : { httpCheck: result }),
+              : mode === 'http_check'
+                ? { httpCheck: result }
+                : { tlsCheck: result }),
       },
     }))
 
@@ -766,10 +768,15 @@ export default function Dashboard({ isAdmin, currentUser }) {
         `DNS lookup finished for "${asset.name}": ${recordCount} record(s) found.`,
         result?.error ? 'error' : 'success'
       )
-    } else {
+    } else if (mode === 'http_check') {
       showAlert(
         `HTTP check finished for "${asset.name}": ${result?.status_code ?? 'no response'} (${result?.response_time_ms ?? 0} ms).`,
         result?.error ? 'error' : 'success'
+      )
+    } else {
+      showAlert(
+        `TLS check finished for "${asset.name}": ${result?.valid ? 'valid certificate' : 'invalid / failed'} (${result?.tls_version || 'unknown TLS'}).`,
+        result?.error || result?.valid === false ? 'error' : 'success'
       )
     }
 

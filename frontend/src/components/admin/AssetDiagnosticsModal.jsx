@@ -5,6 +5,7 @@ import {
   Activity,
   Globe,
   Link,
+  Lock,
   Loader2,
   CheckCircle2,
   AlertCircle,
@@ -19,6 +20,7 @@ import {
   runAssetHostCheck,
   runAssetHttpCheck,
   runAssetPortScan,
+  runAssetTlsCheck,
 } from '../../api/diagnostics.js'
 
 const PORT_PRESETS = [
@@ -76,6 +78,13 @@ export default function AssetDiagnosticsModal({
   const [isCheckingHttp, setIsCheckingHttp] = useState(false)
   const [httpError, setHttpError] = useState('')
   const [httpResult, setHttpResult] = useState(initialResults?.httpCheck || null)
+
+  // TLS check inputs & state
+  const [tlsPort, setTlsPort] = useState('443')
+  const [tlsTimeout, setTlsTimeout] = useState('5.0')
+  const [isCheckingTls, setIsCheckingTls] = useState(false)
+  const [tlsError, setTlsError] = useState('')
+  const [tlsResult, setTlsResult] = useState(initialResults?.tlsCheck || null)
 
   if (!isOpen || !asset) return null
 
@@ -203,7 +212,38 @@ export default function AssetDiagnosticsModal({
     }
   }
 
-  const isBusy = isScanningPorts || isCheckingHost || isLookingUpDns || isCheckingHttp
+  const handleRunTlsCheck = async (e) => {
+    e.preventDefault()
+    setTlsError('')
+
+    const parsedPort = Number(tlsPort)
+    if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
+      setTlsError('Port must be a whole number between 1 and 65535.')
+      return
+    }
+
+    const parsedTimeout = Number(tlsTimeout)
+    if (!Number.isFinite(parsedTimeout) || parsedTimeout < 0.1 || parsedTimeout > 5.0) {
+      setTlsError('Timeout must be between 0.1 and 5.0 seconds.')
+      return
+    }
+
+    setIsCheckingTls(true)
+    try {
+      const response = await runAssetTlsCheck(asset.id, {
+        port: parsedPort,
+        timeout: parsedTimeout,
+      })
+      setTlsResult(response.result)
+      onScanComplete?.(asset, 'tls_check', response.result)
+    } catch (err) {
+      setTlsError(err instanceof Error ? err.message : 'TLS check failed.')
+    } finally {
+      setIsCheckingTls(false)
+    }
+  }
+
+  const isBusy = isScanningPorts || isCheckingHost || isLookingUpDns || isCheckingHttp || isCheckingTls
 
   return (
     <div className="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="diag-modal-title" onClick={onClose}>
@@ -261,6 +301,16 @@ export default function AssetDiagnosticsModal({
           >
             <Link size={15} />
             <span>HTTP Checker</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'tls_check'}
+            className={`diag-mode-tab ${mode === 'tls_check' ? 'is-active' : ''}`}
+            onClick={() => setMode('tls_check')}
+          >
+            <Lock size={15} />
+            <span>TLS Checker</span>
           </button>
         </div>
 
@@ -732,7 +782,7 @@ export default function AssetDiagnosticsModal({
               </div>
             )}
           </div>
-        ) : (
+        ) : mode === 'http_check' ? (
           <div role="tabpanel" className="diag-panel-body">
             <form className="modal-form" onSubmit={handleRunHttpCheck}>
               {httpError && (
@@ -890,6 +940,176 @@ export default function AssetDiagnosticsModal({
                           </tr>
                         ))
                       )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div role="tabpanel" className="diag-panel-body">
+            <form className="modal-form" onSubmit={handleRunTlsCheck}>
+              {tlsError && (
+                <div className="dashboard-alert dashboard-alert-error diag-inline-alert" role="alert">
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                    <AlertCircle size={15} />
+                    {tlsError}
+                  </span>
+                </div>
+              )}
+
+              <div className="diag-form-row">
+                <div className="modal-form-group">
+                  <label htmlFor="diag-tls-port">Port (1–65535)</label>
+                  <input
+                    id="diag-tls-port"
+                    className="diag-mono-input"
+                    type="number"
+                    step="1"
+                    min="1"
+                    max="65535"
+                    value={tlsPort}
+                    onChange={(e) => {
+                      setTlsPort(e.target.value)
+                      setTlsError('')
+                    }}
+                    disabled={isCheckingTls}
+                    required
+                  />
+                </div>
+                <div className="modal-form-group">
+                  <label htmlFor="diag-tls-timeout">Timeout (0.1–5.0s)</label>
+                  <input
+                    id="diag-tls-timeout"
+                    className="diag-mono-input"
+                    type="number"
+                    step="0.1"
+                    min="0.1"
+                    max="5.0"
+                    value={tlsTimeout}
+                    onChange={(e) => {
+                      setTlsTimeout(e.target.value)
+                      setTlsError('')
+                    }}
+                    disabled={isCheckingTls}
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="diag-submit-row">
+                <span className="diag-engine-hint">
+                  Engine: <code className="table-cell-mono">backend.engine.tls_checker</code>
+                </span>
+                <button
+                  className="action-btn action-btn-primary diag-run-btn"
+                  type="submit"
+                  disabled={isCheckingTls}
+                >
+                  {isCheckingTls ? (
+                    <>
+                      <Loader2 size={14} className="is-spinning" />
+                      Checking TLS...
+                    </>
+                  ) : (
+                    <>
+                      <Lock size={14} />
+                      Run TLS Check
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+
+            {tlsResult && (
+              <div className="diag-results-section diag-row-enter" aria-live="polite">
+                {tlsResult.error && (
+                  <div className="dashboard-alert dashboard-alert-error diag-inline-alert" role="alert">
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                      <AlertCircle size={15} />
+                      {tlsResult.error}
+                    </span>
+                  </div>
+                )}
+
+                <div className="diag-kpi-strip">
+                  <div className="diag-kpi-item">
+                    <span>Valid</span>
+                    <strong className={tlsResult.valid ? 'diag-text-green' : 'diag-text-red'}>
+                      {tlsResult.valid ? 'Yes' : 'No'}
+                    </strong>
+                  </div>
+                  <div className="diag-kpi-item">
+                    <span>TLS version</span>
+                    <strong className="table-cell-mono">{tlsResult.tls_version || '—'}</strong>
+                  </div>
+                  <div className="diag-kpi-item">
+                    <span>Days left</span>
+                    <strong className="table-cell-mono">{tlsResult.days_until_expiry ?? '—'}</strong>
+                  </div>
+                  <div className="diag-kpi-item">
+                    <span>Response time</span>
+                    <strong className="table-cell-mono">{tlsResult.response_time_ms ?? '—'} ms</strong>
+                  </div>
+                </div>
+
+                <div className={`diag-host-card ${tlsResult.valid ? 'is-online' : 'is-offline'}`}>
+                  <div className="diag-host-status-row">
+                    <div className="diag-host-status-left">
+                      <span className={`diag-host-icon ${tlsResult.valid ? 'is-online' : 'is-offline'}`}>
+                        {tlsResult.valid ? <CheckCircle2 size={18} /> : <AlertCircle size={18} />}
+                      </span>
+                      <div>
+                        <div className="diag-host-badge-line">
+                          <span className={`diag-beacon-dot ${tlsResult.valid ? 'diag-beacon-online' : 'diag-beacon-offline'}`} />
+                          <strong>{tlsResult.valid ? 'Certificate valid' : 'Certificate invalid / check failed'}</strong>
+                        </div>
+                        <span className="table-cell-mono" style={{ fontSize: '0.8rem' }}>
+                          {tlsResult.hostname}:{tlsResult.port}
+                        </span>
+                      </div>
+                    </div>
+                    <span className={`badge ${tlsResult.valid ? 'badge-green' : 'badge-red'}`}>{tlsResult.tls_version || 'TLS'}</span>
+                  </div>
+
+                  <div className="diag-host-metrics">
+                    <div>
+                      <span>Subject CN</span>
+                      <strong className="table-cell-mono" style={{ wordBreak: 'break-word' }}>{tlsResult.subject?.commonName || '—'}</strong>
+                    </div>
+                    <div>
+                      <span>Issuer CN</span>
+                      <strong className="table-cell-mono" style={{ wordBreak: 'break-word' }}>{tlsResult.issuer?.commonName || '—'}</strong>
+                    </div>
+                    <div>
+                      <span>Expires at</span>
+                      <strong className="table-cell-mono" style={{ wordBreak: 'break-word' }}>{tlsResult.expires_at || '—'}</strong>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="dashboard-table-container diag-results-table-wrap">
+                  <table className="dashboard-table diag-results-table">
+                    <thead>
+                      <tr>
+                        <th>Field</th>
+                        <th>Value</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {[
+                        ['Hostname', tlsResult.hostname || '—'],
+                        ['Port', tlsResult.port ?? '—'],
+                        ['Subject', tlsResult.subject ? Object.entries(tlsResult.subject).map(([k,v]) => `${k}=${v}`).join(', ') : '—'],
+                        ['Issuer', tlsResult.issuer ? Object.entries(tlsResult.issuer).map(([k,v]) => `${k}=${v}`).join(', ') : '—'],
+                        ['SANs', Array.isArray(tlsResult.san) && tlsResult.san.length ? tlsResult.san.join(', ') : '—'],
+                        ['Error', tlsResult.error || 'None'],
+                      ].map(([label, value]) => (
+                        <tr key={label}>
+                          <td className="table-cell-mono">{label}</td>
+                          <td className="diag-detail-cell" style={{ wordBreak: 'break-word' }}>{String(value)}</td>
+                        </tr>
+                      ))}
                     </tbody>
                   </table>
                 </div>

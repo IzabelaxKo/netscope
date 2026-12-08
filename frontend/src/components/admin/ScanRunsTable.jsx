@@ -36,6 +36,8 @@ export default function ScanRunsTable({
         return 'badge-yellow'
       case 'http_check':
         return 'badge-blue'
+      case 'tls_check':
+        return 'badge-green'
       default:
         return 'badge-gray'
     }
