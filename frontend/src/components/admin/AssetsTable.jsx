@@ -30,7 +30,7 @@ export default function AssetsTable({
 
   const getAssetAuthStatus = (assetId) => {
     const req = authRequests.find((r) => r.asset_id === assetId)
-    if (!req) return { status: 'none', label: 'Unverified Proof' }
+    if (!req) return { status: 'none', label: 'Not Authorized' }
     if (req.status === 'accepted') return { status: 'accepted', label: 'Authorized' }
     return { status: 'pending', label: 'Pending Review' }
   }
@@ -68,7 +68,7 @@ export default function AssetsTable({
               <th>Asset Name</th>
               <th>Target</th>
               <th>Type</th>
-              {isAdmin ? <th>Owner</th> : <th>Authorization Proof</th>}
+              {isAdmin ? <th>Owner</th> : <th>Authorization</th>}
               <th style={{ textAlign: 'right', width: '280px' }}>Actions</th>
             </tr>
           </thead>
@@ -142,7 +142,7 @@ export default function AssetsTable({
                             </span>
                           ) : (
                             <span className="badge badge-red" style={{ display: 'inline-flex', gap: '4px' }}>
-                              <ShieldAlert size={12} /> Needs Physical Proof
+                              <ShieldAlert size={12} /> Needs Authorization
                             </span>
                           )
                         ) : (
@@ -164,7 +164,7 @@ export default function AssetsTable({
                             className="action-btn action-btn-warning"
                             type="button"
                             onClick={() => onRequestAuth(asset)}
-                            title="Submit physical ownership proof"
+                            title="Request administrator authorization"
                           >
                             <ShieldCheck size={12} /> Request Auth
                           </button>

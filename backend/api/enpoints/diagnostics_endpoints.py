@@ -4,6 +4,7 @@ import os
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from typing import Any
 from urllib.parse import urlparse
 
 from config import app, db
@@ -25,11 +26,15 @@ from engine.full_scan import run_full_scan
 from engine.host_checker import HostChecker
 from engine.http_checker import check_http
 from engine.port_scanner import (
+    PUBLIC_SCAN_PORTS,
+    PublicTargetNotAllowed,
     _validate_max_workers,
     _validate_ports,
     _validate_target,
     _validate_timeout,
+    resolve_target_address,
     scan_ports,
+    target_resolves_publicly,
 )
 from engine.tls_checker import check_tls
 
@@ -95,14 +100,13 @@ def _authorize_asset_scan(current_user, asset: Asset):
             return jsonify({'error': 'You do not have permission to diagnose this asset.'}), 403
 
         if asset.asset_type in ('private_page', 'private', 'internal'):
-            auth = AuthorizationRequest.query.filter_by(asset_id=asset.id, status='accepted').first()
-            if not auth:
+            if not _get_active_asset_authorization(asset):
                 return (
                     jsonify(
                         {
                             'error': (
-                                'Authorization required. Physical ownership proof has not been '
-                                'accepted for this private page.'
+                                'Authorization required. An administrator must approve '
+                                'this private asset before diagnostics can run.'
                             )
                         }
                     ),
@@ -110,6 +114,55 @@ def _authorize_asset_scan(current_user, asset: Asset):
                 )
 
     return None
+
+
+def _get_active_asset_authorization(asset: Asset) -> AuthorizationRequest | None:
+    """Return an unexpired admin approval bound to this asset's current target."""
+    authorization = AuthorizationRequest.query.filter_by(
+        asset_id=asset.id,
+        status='accepted',
+    ).first()
+    if not authorization or authorization.authorized_target != asset.target:
+        return None
+
+    expires_at = authorization.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=datetime.UTC)
+    if expires_at <= datetime.datetime.now(datetime.UTC):
+        return None
+
+    return authorization
+
+
+def _authorize_public_target_scan(
+    current_user,
+    asset: Asset,
+    target: str,
+) -> tuple[bool, Any | None]:
+    """Require an active per-asset approval before a user scans public targets."""
+    is_public = target_resolves_publicly(target)
+    if (
+        is_public
+        and current_user.role != 'admin'
+        and not _get_active_asset_authorization(asset)
+    ):
+        return is_public, (
+            jsonify({
+                'error': (
+                    'Administrator authorization is required to scan a public target. '
+                    'Submit an authorization request for this asset first.'
+                )
+            }),
+            403,
+        )
+    return is_public, None
+
+
+def _validate_public_ports(ports: list[int], is_public: bool) -> None:
+    if is_public and not set(ports).issubset(PUBLIC_SCAN_PORTS):
+        raise ValueError(
+            'Public scans are limited to TCP ports 22, 80, 443, and 8080.'
+        )
 
 
 @app.route('/assets/<int:asset_id>/port_scan', methods=['POST'])
@@ -136,12 +189,22 @@ def run_asset_port_scan(current_user, asset_id: int):
     try:
         scan_name = _validate_scan_name(data.get('scan_name'))
         scannable_target = _extract_scannable_target(asset.target)
+        is_public, public_auth_error = _authorize_public_target_scan(
+            current_user,
+            asset,
+            scannable_target,
+        )
+        if public_auth_error:
+            return public_auth_error
         scan_result = scan_ports(
             scannable_target,
             ports,
             timeout=timeout,
             max_workers=max_workers,
+            allow_public=is_public,
         )
+    except PublicTargetNotAllowed as exc:
+        return jsonify({'error': str(exc)}), 403
     except (TypeError, ValueError) as exc:
         return jsonify({'error': str(exc)}), 400
 
@@ -194,8 +257,20 @@ def run_asset_host_check(current_user, asset_id: int):
     try:
         scan_name = _validate_scan_name(data.get('scan_name'))
         scannable_target = _extract_scannable_target(asset.target)
+        is_public, public_auth_error = _authorize_public_target_scan(
+            current_user,
+            asset,
+            scannable_target,
+        )
+        if public_auth_error:
+            return public_auth_error
         normalized_target, _ = _validate_target(scannable_target)
         validated_ports = _validate_ports(ports)
+        _validate_public_ports(validated_ports, is_public)
+        connect_target = resolve_target_address(
+            normalized_target,
+            allow_public=is_public,
+        )
         validated_timeout = _validate_timeout(timeout)
     except (TypeError, ValueError) as exc:
         return jsonify({'error': str(exc)}), 400
@@ -203,7 +278,7 @@ def run_asset_host_check(current_user, asset_id: int):
     now = datetime.datetime.now(datetime.UTC)
     checker = HostChecker(ports=validated_ports)
     is_online, elapsed_seconds = checker.check_host_availability(
-        normalized_target,
+        connect_target,
         timeout=validated_timeout,
     )
 
@@ -215,6 +290,7 @@ def run_asset_host_check(current_user, asset_id: int):
         'asset_type': asset.asset_type,
         'raw_target': asset.target,
         'target': normalized_target,
+        **({'resolved_ip': connect_target} if is_public else {}),
         'online': bool(is_online),
         'status': 'Online' if is_online else 'Offline',
         'probe_ports': validated_ports,
@@ -483,10 +559,22 @@ def run_asset_full_scan(current_user, asset_id: int):
 
     try:
         scan_name = _validate_scan_name(data.get('scan_name'))
+        scannable_target = _extract_scannable_target(asset.target)
+        is_public, public_auth_error = _authorize_public_target_scan(
+            current_user,
+            asset,
+            scannable_target,
+        )
+        if public_auth_error:
+            return public_auth_error
+        validated_ports = _validate_ports(ports)
+        validated_probe_ports = _validate_ports(probe_ports)
+        _validate_public_ports(validated_ports, is_public)
+        _validate_public_ports(validated_probe_ports, is_public)
         full_result = run_full_scan(
             asset.target,
-            ports=ports,
-            probe_ports=probe_ports,
+            ports=validated_ports,
+            probe_ports=validated_probe_ports,
             tls_port=tls_port,
             url=url,
             network=network,

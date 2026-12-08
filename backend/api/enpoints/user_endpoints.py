@@ -3,70 +3,120 @@ import datetime
 from config import app, db
 from flask import jsonify, request
 from models import Asset, AuthorizationRequest, ScanRun
+from enpoints.users_endpoints import token_required
 
 
 # assets:
 @app.route('/user/assets/<int:user_id>', methods=['GET'])
-def user_get_assets(user_id):   
+@token_required
+def user_get_assets(current_user, user_id):
+    if current_user.role != 'admin' and user_id != current_user.id:
+        return jsonify({'error': 'You do not have permission to view these assets.'}), 403
+
     assets = Asset.query.filter_by(user_id=user_id).all()
-    return jsonify([asset.to_json() for asset in assets]), 200  
+    return jsonify([asset.to_json() for asset in assets]), 200
 
 @app.route('/user/assets', methods=['POST'])
-def user_create_asset():
-    data = request.get_json()
-    user_id = data.get('user_id')
+@token_required
+def user_create_asset(current_user):
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'A JSON object is required.'}), 400
+
+    user_id = data.get('user_id') if current_user.role == 'admin' else current_user.id
     name = data.get('name')
     target = data.get('target')
     asset_type = data.get('asset_type')
 
-    if not user_id or not name or not target or not asset_type:
+    if not user_id or not all(isinstance(value, str) and value.strip() for value in (name, target, asset_type)):
         return jsonify({'error': 'Missing required fields'}), 400
 
-    asset = Asset(user_id=user_id, name=name, target=target, asset_type=asset_type)
+    asset = Asset(
+        user_id=user_id,
+        name=name.strip(),
+        target=target.strip(),
+        asset_type=asset_type.strip(),
+    )
     db.session.add(asset)
     db.session.commit()
 
     return jsonify(asset.to_json()), 201
 
 @app.route('/user/assets/<int:asset_id>', methods=['DELETE'])
-def user_delete_asset(asset_id):
+@token_required
+def user_delete_asset(current_user, asset_id):
     asset = Asset.query.get_or_404(asset_id)
+    if current_user.role != 'admin' and asset.user_id != current_user.id:
+        return jsonify({'error': 'You do not have permission to delete this asset.'}), 403
+
     db.session.delete(asset)
     db.session.commit()
     return jsonify({'message': 'Asset deleted successfully'}), 200
 
 @app.route('/user/asset_edit/<int:asset_id>', methods=['POST'])
-def user_edit_asset(asset_id):
+@token_required
+def user_edit_asset(current_user, asset_id):
     asset = Asset.query.get_or_404(asset_id)
-    data = request.get_json()
-    for key, value in data.items():
-        setattr(asset, key, value)
+    if current_user.role != 'admin' and asset.user_id != current_user.id:
+        return jsonify({'error': 'You do not have permission to edit this asset.'}), 403
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'A JSON object is required.'}), 400
+
+    for key in ('name', 'target', 'asset_type'):
+        value = data.get(key)
+        if value is not None:
+            if not isinstance(value, str) or not value.strip():
+                return jsonify({'error': f'{key} must be a non-empty string.'}), 400
+            setattr(asset, key, value.strip())
+
     db.session.commit()
     return jsonify({'message': 'Asset updated successfully'}), 200
 
 
 # authorization requests:
 @app.route('/user/authorization_requests/<int:user_id>', methods=['GET'])
-def user_get_authorization_requests(user_id):
+@token_required
+def user_get_authorization_requests(current_user, user_id):
+    if current_user.role != 'admin' and user_id != current_user.id:
+        return jsonify({'error': 'You do not have permission to view these requests.'}), 403
+
     requests = AuthorizationRequest.query.join(Asset).filter(Asset.user_id == user_id).all()
     return jsonify([req.to_json() for req in requests]), 200
 
 @app.route('/user/authorization_requests', methods=['POST'])
-def user_create_authorization_request():
-    data = request.get_json()
+@token_required
+def user_create_authorization_request(current_user):
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'A JSON object is required.'}), 400
+
     asset_id = data.get('asset_id')
     document_path = data.get('document_path')
     expires_in_days = data.get('expires_in_days', 30)
 
-    if not asset_id or not document_path:
-        return jsonify({'error': 'Missing required fields: asset_id and document_path'}), 400
+    if isinstance(asset_id, bool) or not isinstance(asset_id, int) or asset_id < 1:
+        return jsonify({'error': 'A valid asset_id is required.'}), 400
+    if document_path is not None and not isinstance(document_path, str):
+        return jsonify({'error': 'document_path must be a string when provided.'}), 400
+    normalized_document_path = document_path.strip() if isinstance(document_path, str) else ""
+    if (
+        isinstance(expires_in_days, bool)
+        or not isinstance(expires_in_days, int)
+        or not 1 <= expires_in_days <= 365
+    ):
+        return jsonify({'error': 'expires_in_days must be an integer between 1 and 365.'}), 400
 
     asset = Asset.query.get_or_404(asset_id)
+    if current_user.role != 'admin' and asset.user_id != current_user.id:
+        return jsonify({'error': 'You do not have permission to request authorization for this asset.'}), 403
 
-    expires_at = datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=int(expires_in_days))
+    expires_at = datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=expires_in_days)
     existing = AuthorizationRequest.query.filter_by(asset_id=asset_id).first()
     if existing:
-        existing.document_path = document_path
+        existing.document_path = normalized_document_path
+        existing.authorized_target = asset.target
         existing.status = 'pending'
         existing.expires_at = expires_at
         db.session.commit()
@@ -74,7 +124,8 @@ def user_create_authorization_request():
 
     auth_request = AuthorizationRequest(
         asset_id=asset_id,
-        document_path=document_path,
+        document_path=normalized_document_path,
+        authorized_target=asset.target,
         status='pending',
         expires_at=expires_at
     )
@@ -83,8 +134,13 @@ def user_create_authorization_request():
     return jsonify(auth_request.to_json()), 201
 
 @app.route('/user/authorization_requests/<int:req_id>', methods=['DELETE'])
-def user_delete_authorization_request(req_id):
+@token_required
+def user_delete_authorization_request(current_user, req_id):
     auth_request = AuthorizationRequest.query.get_or_404(req_id)
+    asset = db.session.get(Asset, auth_request.asset_id)
+    if current_user.role != 'admin' and (not asset or asset.user_id != current_user.id):
+        return jsonify({'error': 'You do not have permission to delete this request.'}), 403
+
     db.session.delete(auth_request)
     db.session.commit()
     return jsonify({'message': 'Authorization request deleted successfully'}), 200
@@ -92,30 +148,39 @@ def user_delete_authorization_request(req_id):
 
 # scan runs:
 @app.route('/user/scan_runs/<int:user_id>', methods=['GET'])
-def user_get_scan_runs(user_id):
+@token_required
+def user_get_scan_runs(current_user, user_id):
+    if current_user.role != 'admin' and user_id != current_user.id:
+        return jsonify({'error': 'You do not have permission to view these scan runs.'}), 403
+
     scan_runs = ScanRun.query.join(Asset).filter(Asset.user_id == user_id).all()
     return jsonify([scan_run.to_json() for scan_run in scan_runs]), 200
 
 @app.route('/user/scan_runs', methods=['POST'])
-def user_create_scan_run():
-    data = request.get_json()
-    asset_id = data.get('asset_id')
-    user_id = data.get('user_id')
+@token_required
+def user_create_scan_run(current_user):
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'A JSON object is required.'}), 400
 
-    if not asset_id or not user_id:
-        return jsonify({'error': 'Missing required fields: asset_id and user_id'}), 400
+    asset_id = data.get('asset_id')
+
+    if isinstance(asset_id, bool) or not isinstance(asset_id, int) or asset_id < 1:
+        return jsonify({'error': 'A valid asset_id is required.'}), 400
 
     asset = Asset.query.get_or_404(asset_id)
+    if current_user.role != 'admin' and asset.user_id != current_user.id:
+        return jsonify({'error': 'You do not have permission to record a scan for this asset.'}), 403
 
-    # If asset is a private page or restricted asset, require physical ownership authorization
+    # If asset is a private page or restricted asset, require administrator authorization.
     if asset.asset_type in ['private_page', 'private', 'internal']:
         auth = AuthorizationRequest.query.filter_by(asset_id=asset_id, status='accepted').first()
         if not auth:
-            return jsonify({'error': 'Authorization required. Physical ownership proof has not been accepted for this private page.'}), 403
+            return jsonify({'error': 'Authorization required. An administrator must approve this private page before diagnostics can run.'}), 403
 
     scan_run = ScanRun(
         asset_id=asset_id,
-        user_id=user_id,
+        user_id=current_user.id,
         status='completed',
         results_json={
             'target': asset.target,

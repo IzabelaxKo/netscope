@@ -157,11 +157,11 @@ export function AssetModal({ isOpen, onClose, onSave, initialData, users = [], i
               <option value="domain">Domain / Web App</option>
               <option value="network_device">Router / Firewall</option>
               <option value="cloud_instance">Cloud Instance</option>
-              <option value="private_page">Private Page (Requires Physical Proof)</option>
+              <option value="private_page">Private Page (Requires Admin Authorization)</option>
             </select>
             {assetType === 'private_page' && (
               <span style={{ fontSize: '0.74rem', color: 'var(--yellow)', marginTop: '2px' }}>
-                🔒 Private pages require submission of physical possession/ownership proof before scans are authorized.
+                🔒 Private pages require administrator authorization before scans can run.
               </span>
             )}
           </div>
@@ -197,7 +197,6 @@ export function AssetModal({ isOpen, onClose, onSave, initialData, users = [], i
 
 export function RequestAuthModal({ isOpen, onClose, onSave, assets = [], preselectedAssetId }) {
   const [assetId, setAssetId] = useState(preselectedAssetId || (assets.length > 0 ? assets[0].id : ''))
-  const [documentPath, setDocumentPath] = useState('')
   const [expiresInDays, setExpiresInDays] = useState('30')
   const [error, setError] = useState('')
 
@@ -211,14 +210,9 @@ export function RequestAuthModal({ isOpen, onClose, onSave, assets = [], presele
       setError('Please select an asset to authorize')
       return
     }
-    if (!documentPath.trim()) {
-      setError('Proof of physical possession/ownership document path is required')
-      return
-    }
     setError('')
     onSave({
       asset_id: Number(targetAssetId),
-      document_path: documentPath.trim(),
       expires_in_days: Number(expiresInDays),
     })
   }
@@ -233,7 +227,7 @@ export function RequestAuthModal({ isOpen, onClose, onSave, assets = [], presele
           </button>
         </div>
         <p style={{ margin: '0 0 16px', color: 'var(--text-secondary)', fontSize: '0.85rem', lineHeight: '1.5' }}>
-          Scanning a private page or restricted system requires proof that you physically possess or own this infrastructure (e.g. hardware photo, server lease invoice, or physical site access proof).
+          This request asks an administrator to approve diagnostics for the selected asset. Approval is required before restricted scans can run.
         </p>
         <form className="modal-form" onSubmit={handleSubmit}>
           {error && <p className="dashboard-alert dashboard-alert-error">{error}</p>}
@@ -253,20 +247,6 @@ export function RequestAuthModal({ isOpen, onClose, onSave, assets = [], presele
             </select>
           </div>
           <div className="modal-form-group">
-            <label htmlFor="auth-document">Proof Document Reference / Path</label>
-            <input
-              id="auth-document"
-              type="text"
-              value={documentPath}
-              onChange={(e) => setDocumentPath(e.target.value)}
-              placeholder="e.g. /docs/ownership_proof_physical_hardware.pdf"
-              required
-            />
-            <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-              Provide the file path or document verifying physical ownership of this private target.
-            </span>
-          </div>
-          <div className="modal-form-group">
             <label htmlFor="auth-validity">Requested Authorization Period</label>
             <select
               id="auth-validity"
@@ -284,7 +264,7 @@ export function RequestAuthModal({ isOpen, onClose, onSave, assets = [], presele
               Cancel
             </button>
             <button className="action-btn action-btn-primary" type="submit">
-              Submit Proof for Authorization
+              Submit Authorization Request
             </button>
           </div>
         </form>

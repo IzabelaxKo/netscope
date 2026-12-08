@@ -48,7 +48,8 @@ class AuthorizationRequest(db.Model):
 
     id = Column(Integer, primary_key=True)
     asset_id = Column(Integer, db.ForeignKey('assets.id'), nullable=False)
-    document_path = Column(String(255), nullable=False)
+    document_path = Column(String(255), nullable=True)
+    authorized_target = Column(String(120), nullable=True)
     status = Column(String(20), nullable=False, default='pending')
     expires_at = Column(db.DateTime, nullable=False)
     created_at = Column(db.DateTime, default=db.func.current_timestamp())
@@ -61,6 +62,7 @@ class AuthorizationRequest(db.Model):
             'id': self.id,
             'asset_id': self.asset_id,
             'document_path': self.document_path,
+            'authorized_target': self.authorized_target,
             'status': self.status,
             'expires_at': self.expires_at
         }

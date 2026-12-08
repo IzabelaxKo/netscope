@@ -15,6 +15,9 @@ import {
   Wifi,
   WifiOff,
   Play,
+  Copy,
+  Check,
+  Download,
 } from 'lucide-react'
 import {
   parsePortsInput,
@@ -26,6 +29,7 @@ import {
   runAssetPortScan,
   runAssetTlsCheck,
 } from '../../api/diagnostics.js'
+import { formatScanResults } from '../../utils/scanReport.js'
 
 const PORT_PRESETS = [
   { label: 'Web', ports: '80, 443, 8080, 8443' },
@@ -52,6 +56,94 @@ function getDefaultDiscoveryNetwork(target) {
   if (/^(\d{1,3}\.){3}\d{1,3}\/\d{1,2}$/.test(cleaned)) return cleaned
   if (ipv4.test(cleaned)) return `${cleaned}/24`
   return ''
+}
+
+function ScanReportActions({ asset, results, scanType }) {
+  const [copied, setCopied] = useState(false)
+  const [error, setError] = useState('')
+  const [fallbackTimestamp] = useState(() => new Date().toISOString())
+  const timestamp = typeof results.scanned_at === 'string' && results.scanned_at
+    ? results.scanned_at
+    : fallbackTimestamp
+  const report = formatScanResults({
+    asset_id: results.asset_id ?? asset.id,
+    status: results.error ? 'failed' : 'completed',
+    created_at: timestamp,
+    completed_at: timestamp,
+    results_json: {
+      ...results,
+      scan_type: results.scan_type || scanType,
+      asset_id: results.asset_id ?? asset.id,
+      asset_name: results.asset_name || asset.name,
+      asset_type: results.asset_type || asset.asset_type,
+      raw_target: results.raw_target || asset.target,
+    },
+  })
+  const fileName = `netscope-${asset.name}-${scanType}-${timestamp.slice(0, 10)}`
+    .replace(/[^a-z0-9._-]+/gi, '-')
+    .replace(/^-+|-+$/g, '')
+
+  const handleCopy = async () => {
+    setError('')
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(report)
+      } else {
+        const textarea = document.createElement('textarea')
+        textarea.value = report
+        textarea.setAttribute('readonly', '')
+        textarea.style.position = 'fixed'
+        textarea.style.opacity = '0'
+        document.body.appendChild(textarea)
+        let copiedSuccessfully
+        try {
+          textarea.select()
+          copiedSuccessfully = document.execCommand('copy')
+        } finally {
+          document.body.removeChild(textarea)
+        }
+        if (!copiedSuccessfully) throw new Error('Clipboard copy is not available.')
+      }
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 2000)
+    } catch (copyError) {
+      setError(copyError instanceof Error ? copyError.message : 'Could not copy report.')
+    }
+  }
+
+  const handleDownload = () => {
+    setError('')
+    try {
+      const blob = new Blob([report], { type: 'text/plain;charset=utf-8' })
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `${fileName || 'netscope-scan'}.txt`
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    } catch (downloadError) {
+      setError(downloadError instanceof Error ? downloadError.message : 'Could not download report.')
+    }
+  }
+
+  return (
+    <div className="diag-report-actions">
+      <span>Detailed scan report · TXT</span>
+      <div>
+        <button className="action-btn action-btn-outline" type="button" onClick={handleCopy}>
+          {copied ? <Check size={13} /> : <Copy size={13} />}
+          {copied ? 'Copied' : 'Copy'}
+        </button>
+        <button className="action-btn action-btn-outline" type="button" onClick={handleDownload}>
+          <Download size={13} />
+          Download TXT
+        </button>
+      </div>
+      {error && <span className="diag-report-error" role="alert">{error}</span>}
+    </div>
+  )
 }
 
 export default function AssetDiagnosticsModal({
@@ -664,6 +756,8 @@ export default function AssetDiagnosticsModal({
                   </div>
                 </div>
 
+                <ScanReportActions asset={asset} results={fullScanResult} scanType="full_scan" />
+
                 <div className="dashboard-table-container diag-results-table-wrap">
                   <table className="dashboard-table diag-results-table">
                     <thead>
@@ -906,6 +1000,8 @@ export default function AssetDiagnosticsModal({
                   </div>
                 </div>
 
+                <ScanReportActions asset={asset} results={portResult} scanType="port_scan" />
+
                 <div className="dashboard-table-container diag-results-table-wrap">
                   <table className="dashboard-table diag-results-table">
                     <thead>
@@ -1032,6 +1128,7 @@ export default function AssetDiagnosticsModal({
 
             {hostResult && (
               <div className="diag-results-section diag-row-enter" aria-live="polite">
+                <ScanReportActions asset={asset} results={hostResult} scanType="host_check" />
                 <div className={`diag-host-card ${hostResult.online ? 'is-online' : 'is-offline'}`}>
                   <div className="diag-host-status-row">
                     <div className="diag-host-status-left">
@@ -1134,6 +1231,7 @@ export default function AssetDiagnosticsModal({
 
             {dnsResult && (
               <div className="diag-results-section diag-row-enter" aria-live="polite">
+                <ScanReportActions asset={asset} results={dnsResult} scanType="dns_lookup" />
                 {dnsResult.error && (
                   <div className="dashboard-alert dashboard-alert-error diag-inline-alert" role="alert">
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
@@ -1300,6 +1398,7 @@ export default function AssetDiagnosticsModal({
 
             {httpResult && (
               <div className="diag-results-section diag-row-enter" aria-live="polite">
+                <ScanReportActions asset={asset} results={httpResult} scanType="http_check" />
                 {httpResult.error && (
                   <div className="dashboard-alert dashboard-alert-error diag-inline-alert" role="alert">
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
@@ -1467,6 +1566,7 @@ export default function AssetDiagnosticsModal({
 
             {tlsResult && (
               <div className="diag-results-section diag-row-enter" aria-live="polite">
+                <ScanReportActions asset={asset} results={tlsResult} scanType="tls_check" />
                 {tlsResult.error && (
                   <div className="dashboard-alert dashboard-alert-error diag-inline-alert" role="alert">
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
@@ -1639,6 +1739,7 @@ export default function AssetDiagnosticsModal({
 
             {discoveryResult && (
               <div className="diag-results-section diag-row-enter" aria-live="polite">
+                <ScanReportActions asset={asset} results={discoveryResult} scanType="host_discovery" />
                 {discoveryResult.error && (
                   <div className="dashboard-alert dashboard-alert-error diag-inline-alert" role="alert">
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>

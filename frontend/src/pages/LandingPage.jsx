@@ -128,7 +128,7 @@ export default function LandingPage({ onOpenLogin, onOpenRegister }) {
               <div className="preview-event">
                 <span className="preview-event-icon"><ShieldCheck size={14} /></span>
                 <div>
-                  <strong>Ownership approved</strong>
+                  <strong>Administrator approved</strong>
                   <span>gateway.internal</span>
                 </div>
                 <span className="preview-event-state">Verified</span>

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Check, X, Search, FileText, Plus, Trash2 } from 'lucide-react'
+import { Check, X, Search, Plus, Trash2 } from 'lucide-react'
 
 export default function AuthRequestsTable({
   requests = [],
@@ -16,9 +16,9 @@ export default function AuthRequestsTable({
     const asset = assets.find((a) => a.id === assetId)
     return asset ? `${asset.name} (#${assetId})` : `Asset #${assetId}`
   }
+  const getAssetTarget = (assetId) => assets.find((asset) => asset.id === assetId)?.target || 'Asset unavailable'
 
   const filteredRequests = requests.filter((r) =>
-    r.document_path.toLowerCase().includes(search.toLowerCase()) ||
     r.status.toLowerCase().includes(search.toLowerCase()) ||
     String(r.id).includes(search) ||
     String(r.asset_id).includes(search)
@@ -57,7 +57,6 @@ export default function AuthRequestsTable({
             <tr>
               <th style={{ width: '60px' }}>ID</th>
               <th>Target Asset</th>
-              <th>Physical Proof Document</th>
               <th>Status</th>
               <th>Expires At</th>
               <th style={{ textAlign: 'right', width: '150px' }}>Actions</th>
@@ -66,10 +65,10 @@ export default function AuthRequestsTable({
           <tbody>
             {filteredRequests.length === 0 ? (
               <tr>
-                <td colSpan={6} className="dashboard-empty-state">
+                <td colSpan={5} className="dashboard-empty-state">
                   {requests.length === 0
                     ? !isAdmin
-                      ? 'No authorization requests submitted. Create one to scan private assets.'
+                      ? 'No authorization requests submitted. Create one for an administrator to review.'
                       : 'No authorization requests found.'
                     : 'No requests matching search.'}
                 </td>
@@ -78,12 +77,14 @@ export default function AuthRequestsTable({
               filteredRequests.map((req) => (
                 <tr key={req.id}>
                   <td className="table-cell-mono">#{req.id}</td>
-                  <td style={{ fontWeight: 500 }}>{getAssetName(req.asset_id)}</td>
                   <td>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      <FileText size={14} style={{ color: 'var(--text-muted)' }} />
-                      <span className="table-cell-mono" style={{ fontSize: '0.78rem' }}>{req.document_path}</span>
-                    </div>
+                    <div style={{ fontWeight: 500 }}>{getAssetName(req.asset_id)}</div>
+                    <small className="table-cell-mono" style={{ color: 'var(--text-muted)' }}>
+                      Current: {getAssetTarget(req.asset_id)}
+                    </small>
+                    <small className="table-cell-mono" style={{ display: 'block', color: 'var(--text-muted)' }}>
+                      Requested: {req.authorized_target || 'Legacy request; approval binds the current target'}
+                    </small>
                   </td>
                   <td>
                     <span className={`badge ${req.status === 'accepted' ? 'badge-green' : 'badge-yellow'}`}>

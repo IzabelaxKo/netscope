@@ -145,7 +145,7 @@ export default function ScanMenu({ asset, needsAuth = false, onRunScan }) {
 
               {needsAuth && (
                 <p className="scan-menu-hint">
-                  <Lock size={12} /> Ownership proof required before scanning this private page.
+                  <Lock size={12} /> Administrator approval required before scanning this private page.
                 </p>
               )}
             </div>,

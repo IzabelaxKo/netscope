@@ -35,6 +35,8 @@ finally:
 
 import models  # noqa: E402
 import enpoints.users_endpoints  # noqa: E402, F401
+import enpoints.user_endpoints  # noqa: E402, F401
+import enpoints.admin_endpoints  # noqa: E402, F401
 import enpoints.diagnostics_endpoints  # noqa: E402, F401
 
 
@@ -197,6 +199,182 @@ def test_private_asset_requires_authorization_for_user_but_not_admin(client_and_
         stop_event.set()
         server.close()
         thread.join(timeout=1.0)
+
+
+def test_public_port_scan_requires_admin_approval_for_owned_target(
+    client_and_data,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Public scans require an active target-bound admin approval and retain owner isolation."""
+    client = client_and_data["client"]
+    user_headers = {"Authorization": f"Bearer {client_and_data['user_token']}"}
+    other_headers = {"Authorization": f"Bearer {client_and_data['other_token']}"}
+    admin_headers = {"Authorization": f"Bearer {client_and_data['admin_token']}"}
+
+    with config.app.app_context():
+        asset = models.Asset(
+            user_id=client_and_data["user"].id,
+            name="Approved Public Domain",
+            target="93.184.216.34",
+            asset_type="domain",
+        )
+        config.db.session.add(asset)
+        config.db.session.commit()
+        asset_id = asset.id
+
+    def fake_port_scan(target, ports, timeout, max_workers, *, allow_public=False):
+        assert target == "93.184.216.34"
+        assert allow_public is True
+        return {
+            "target": target,
+            "resolved_ip": target,
+            "ports": [],
+            "summary": {"total": len(ports), "open": 0, "closed": 0, "unknown": 0},
+            "total_duration_ms": 0.1,
+            "error": None,
+        }
+
+    monkeypatch.setattr(
+        enpoints.diagnostics_endpoints,
+        "scan_ports",
+        fake_port_scan,
+    )
+
+    denied = client.post(
+        f"/assets/{asset_id}/port_scan",
+        headers=user_headers,
+        json={"ports": [80]},
+    )
+    assert denied.status_code == 403
+
+    foreign_request = client.post(
+        "/user/authorization_requests",
+        headers=other_headers,
+        json={"asset_id": asset_id, "document_path": "proof.txt"},
+    )
+    assert foreign_request.status_code == 403
+    foreign_asset_edit = client.post(
+        f"/user/asset_edit/{asset_id}",
+        headers=other_headers,
+        json={"user_id": client_and_data["other_user"].id},
+    )
+    assert foreign_asset_edit.status_code == 403
+    user_role_escalation = client.post(
+        f"/admin/user_edit/{client_and_data['other_user'].id}",
+        headers=other_headers,
+        json={"role": "admin"},
+    )
+    assert user_role_escalation.status_code == 403
+
+    request_response = client.post(
+        "/user/authorization_requests",
+        headers=user_headers,
+        json={
+            "asset_id": asset_id,
+            "expires_in_days": 30,
+        },
+    )
+    assert request_response.status_code == 201
+    authorization_id = request_response.get_json()["id"]
+    assert request_response.get_json()["authorized_target"] == "93.184.216.34"
+
+    user_approval = client.post(
+        f"/admin/authorization_requests/{authorization_id}",
+        headers=user_headers,
+        json={"status": "accepted"},
+    )
+    assert user_approval.status_code == 403
+
+    accepted = client.post(
+        f"/admin/authorization_requests/{authorization_id}",
+        headers=admin_headers,
+        json={"status": "accepted"},
+    )
+    assert accepted.status_code == 200
+
+    foreign_scan = client.post(
+        f"/assets/{asset_id}/port_scan",
+        headers=other_headers,
+        json={"ports": [80]},
+    )
+    assert foreign_scan.status_code == 403
+
+    unsupported_port = client.post(
+        f"/assets/{asset_id}/port_scan",
+        headers=user_headers,
+        json={"ports": [8443]},
+    )
+    assert unsupported_port.status_code == 400
+
+    allowed_scan = client.post(
+        f"/assets/{asset_id}/port_scan",
+        headers=user_headers,
+        json={"ports": [80]},
+    )
+    assert allowed_scan.status_code == 200
+    assert allowed_scan.get_json()["result"]["scan_type"] == "port_scan"
+
+    def fake_full_scan(target, **kwargs):
+        assert target == "93.184.216.34"
+        assert kwargs["allow_public"] is True
+        return {
+            "target": target,
+            "modules": {},
+            "summary": {"total_modules": 0, "completed": 0, "failed": 0, "skipped": 0},
+            "total_duration_ms": 0.1,
+            "error": None,
+        }
+
+    monkeypatch.setattr(
+        enpoints.diagnostics_endpoints,
+        "run_full_scan",
+        fake_full_scan,
+    )
+    allowed_full_scan = client.post(
+        f"/assets/{asset_id}/full_scan",
+        headers=user_headers,
+        json={"ports": [80], "probe_ports": [443]},
+    )
+    assert allowed_full_scan.status_code == 200
+
+
+def test_admin_can_accept_legacy_request_and_bind_current_asset_target(
+    client_and_data,
+) -> None:
+    """Allow explicit approval to bind a legacy request to the current asset target."""
+    client = client_and_data["client"]
+    admin_headers = {"Authorization": f"Bearer {client_and_data['admin_token']}"}
+
+    with config.app.app_context():
+        asset = models.Asset(
+            user_id=client_and_data["user"].id,
+            name="Legacy Authorization Asset",
+            target="legacy.example.com",
+            asset_type="domain",
+        )
+        config.db.session.add(asset)
+        config.db.session.flush()
+        auth_request = models.AuthorizationRequest(
+            asset_id=asset.id,
+            document_path="proof.txt",
+            authorized_target=None,
+            status="pending",
+            expires_at=datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=30),
+        )
+        config.db.session.add(auth_request)
+        config.db.session.commit()
+        request_id = auth_request.id
+
+    response = client.post(
+        f"/admin/authorization_requests/{request_id}",
+        headers=admin_headers,
+        json={"status": "accepted"},
+    )
+
+    assert response.status_code == 200
+    result = response.get_json()
+    assert result["status"] == "accepted"
+    assert result["authorized_target"] == "legacy.example.com"
 
 
 def test_invalid_scan_parameters_return_400(client_and_data) -> None:

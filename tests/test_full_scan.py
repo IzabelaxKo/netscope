@@ -138,7 +138,6 @@ def test_run_full_scan_domain_combines_all_modules(monkeypatch: pytest.MonkeyPat
             "error": None,
         },
     )
-
     result = run_full_scan("https://example.com", network="192.168.1.0/24", timeout=2.0)
 
     assert result["target"] == "example.com"
@@ -213,10 +212,10 @@ def test_full_scan_endpoint_persists_scan_run_and_enforces_auth(
         config.db.session.add(user)
         config.db.session.commit()
 
-        public_asset = models.Asset(
+        scannable_asset = models.Asset(
             user_id=user.id,
             name="Test Host",
-            target="example.com",
+            target="127.0.0.1",
             asset_type="server",
         )
         private_asset = models.Asset(
@@ -225,7 +224,7 @@ def test_full_scan_endpoint_persists_scan_run_and_enforces_auth(
             target="127.0.0.1",
             asset_type="private_page",
         )
-        config.db.session.add_all([public_asset, private_asset])
+        config.db.session.add_all([scannable_asset, private_asset])
         config.db.session.commit()
 
         token = _make_token(user)
@@ -236,7 +235,7 @@ def test_full_scan_endpoint_persists_scan_run_and_enforces_auth(
         assert forbidden.status_code == 403
 
         ok = client.post(
-            f"/assets/{public_asset.id}/full_scan",
+            f"/assets/{scannable_asset.id}/full_scan",
             headers=headers,
             json={"ports": [80, 443], "timeout": 2.0},
         )
@@ -244,7 +243,7 @@ def test_full_scan_endpoint_persists_scan_run_and_enforces_auth(
         payload = ok.get_json()
         assert payload["result"]["scan_type"] == "full_scan"
         assert payload["result"]["summary"]["completed"] == 1
-        assert payload["scan_run"]["asset_id"] == public_asset.id
+        assert payload["scan_run"]["asset_id"] == scannable_asset.id
         assert models.ScanRun.query.count() == 1
 
         config.db.session.remove()

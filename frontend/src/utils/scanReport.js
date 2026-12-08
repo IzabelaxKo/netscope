@@ -340,7 +340,7 @@ export function formatScanResults(scan) {
 
   lines.push('NetScope scan report')
   lines.push('====================')
-  lines.push(`Scan run: #${scan?.id ?? '?'}`)
+  if (scan?.id != null) lines.push(`Scan run: #${scan.id}`)
   lines.push(`Scan type: ${getScanTypeLabel(scan)}`)
   if (results?.scan_name) lines.push(`Scan name: ${results.scan_name}`)
   lines.push(`Status: ${scan?.status || 'unknown'}`)
@@ -388,6 +388,9 @@ export function formatScanResults(scan) {
     pushSection(lines, 'Results')
     flattenValue(results, '', lines)
   }
+
+  pushSection(lines, 'Complete result data (JSON)')
+  lines.push(JSON.stringify(results, null, 2))
 
   return lines.join('\n')
 }

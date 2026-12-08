@@ -1,4 +1,4 @@
-"""TCP port scanner for loopback and private-network targets."""
+"""TCP port scanner for local targets and explicitly approved public hosts."""
 
 from __future__ import annotations
 
@@ -18,6 +18,11 @@ MIN_TIMEOUT_SECONDS = 0.1
 MAX_TIMEOUT_SECONDS = 5.0
 MIN_WORKERS = 1
 MAX_WORKERS = 20
+PUBLIC_SCAN_PORTS = frozenset({22, 80, 443, 8080})
+
+
+class PublicTargetNotAllowed(ValueError):
+    """Raised when a public target is scanned without explicit authorization."""
 
 _ALLOWED_NETWORKS = (
     ipaddress.ip_network("10.0.0.0/8"),
@@ -127,11 +132,25 @@ def _validate_max_workers(max_workers: int) -> int:
 def _resolve_target_addresses(
     target: str,
     ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address | None,
+    *,
+    allow_public: bool = False,
 ) -> list[tuple[socket.AddressFamily, str]]:
-    """Resolve a local target into deduplicated (address_family, IP) pairs."""
+    """Resolve a target into deduplicated (address_family, IP) pairs."""
     if ip_obj is not None:
-        if not _is_allowed_target_address(ip_obj):
-            raise ValueError("Target must be a loopback or private-network IP address.")
+        if allow_public and ip_obj.is_global:
+            pass
+        elif allow_public:
+            raise ValueError("An approved public target must resolve to a public IP address.")
+        elif _is_allowed_target_address(ip_obj):
+            pass
+        elif ip_obj.is_global:
+            raise PublicTargetNotAllowed(
+                "Public targets require an active administrator authorization."
+            )
+        else:
+            raise ValueError(
+                "Target must be a loopback, private-network, or authorized public IP address."
+            )
         family = socket.AF_INET6 if ip_obj.version == 6 else socket.AF_INET
         return [(family, str(ip_obj))]
 
@@ -151,8 +170,18 @@ def _resolve_target_addresses(
     if not candidates:
         raise socket.gaierror(f"No supported IPv4/IPv6 addresses found for {target!r}.")
 
-    if any(not _is_allowed_target_address(ipaddress.ip_address(ip_str)) for _, ip_str in candidates):
-        raise ValueError("Target hostname must resolve exclusively to loopback or private-network IP addresses.")
+    resolved_addresses = [ipaddress.ip_address(ip_str) for _, ip_str in candidates]
+    if allow_public:
+        if not all(address.is_global for address in resolved_addresses):
+            raise ValueError("An approved public hostname must resolve exclusively to public IP addresses.")
+    elif any(address.is_global for address in resolved_addresses):
+        raise PublicTargetNotAllowed(
+            "Public targets require an active administrator authorization."
+        )
+    elif any(not _is_allowed_target_address(address) for address in resolved_addresses):
+        raise ValueError(
+            "Target hostname must resolve exclusively to loopback or private-network IP addresses."
+        )
 
     # Prefer IPv4 before IPv6 when both exist (e.g., localhost on Windows) while keeping fallback.
     candidates.sort(key=lambda item: 0 if item[0] == socket.AF_INET else 1)
@@ -165,6 +194,56 @@ def _is_allowed_target_address(address: ipaddress.IPv4Address | ipaddress.IPv6Ad
         address.version == network.version and address in network
         for network in _ALLOWED_NETWORKS
     )
+
+
+def target_resolves_publicly(target: str) -> bool:
+    """Return whether an IP or hostname resolves to at least one public address."""
+    normalized_target, ip_obj = _validate_target(target)
+    if ip_obj is not None:
+        return ip_obj.is_global
+
+    try:
+        entries = socket.getaddrinfo(normalized_target, None, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise ValueError(
+            "The target hostname could not be resolved to verify scan authorization."
+        ) from exc
+
+    addresses = [
+        ipaddress.ip_address(entry[4][0])
+        for entry in entries
+        if entry[0] in (socket.AF_INET, socket.AF_INET6)
+    ]
+    has_public_address = any(address.is_global for address in addresses)
+    if has_public_address and not all(address.is_global for address in addresses):
+        raise ValueError(
+            "A public hostname must resolve exclusively to public IP addresses."
+        )
+    return has_public_address
+
+
+def resolve_target_address(target: str, *, allow_public: bool = False) -> str:
+    """Resolve a target to a validated address before making a TCP connection."""
+    normalized_target, ip_obj = _validate_target(target)
+    try:
+        addresses = _resolve_target_addresses(
+            normalized_target,
+            ip_obj,
+            allow_public=allow_public,
+        )
+    except OSError as exc:
+        raise ValueError(
+            f"Target hostname could not be resolved: {normalized_target!r}."
+        ) from exc
+    return addresses[0][1]
+
+
+def resolve_public_target_address(target: str) -> str:
+    """Resolve an approved public target to a globally routable address."""
+    address = resolve_target_address(target, allow_public=True)
+    if not ipaddress.ip_address(address).is_global:
+        raise ValueError("An approved public target must resolve to a public IP address.")
+    return address
 
 
 def _probe_address(
@@ -272,6 +351,8 @@ def scan_ports(
     ports: Iterable[int],
     timeout: float = 1.0,
     max_workers: int = 20,
+    *,
+    allow_public: bool = False,
 ) -> dict[str, Any]:
     """Scan explicitly provided TCP ports on a target using a ThreadPoolExecutor.
 
@@ -296,7 +377,11 @@ def scan_ports(
     scan_start = time.perf_counter()
 
     try:
-        addresses = _resolve_target_addresses(normalized_target, ip_obj)
+        addresses = _resolve_target_addresses(
+            normalized_target,
+            ip_obj,
+            allow_public=allow_public,
+        )
     except (socket.gaierror, OSError) as exc:
         dns_error = f"DNS resolution failed for {normalized_target!r}: {exc}"
         port_results = [
@@ -309,6 +394,13 @@ def scan_ports(
             for port in validated_ports
         ]
         return _build_scan_result(normalized_target, None, port_results, scan_start, error=dns_error)
+
+    if any(ipaddress.ip_address(ip_str).is_global for _, ip_str in addresses):
+        unsupported_ports = sorted(set(validated_ports) - PUBLIC_SCAN_PORTS)
+        if unsupported_ports:
+            raise ValueError(
+                "Public scans are limited to TCP ports 22, 80, 443, and 8080."
+            )
 
     effective_workers = min(validated_workers, len(validated_ports))
     port_results: list[dict[str, Any]] = []

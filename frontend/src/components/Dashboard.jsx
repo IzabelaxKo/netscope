@@ -403,13 +403,13 @@ function DashboardOverview({
     nextStep = keyAssetAuth?.status === 'pending'
       ? {
           title: 'Authorization pending',
-          message: `${keyAsset.name} is waiting for ownership review before private diagnostics can run.`,
+          message: `${keyAsset.name} is waiting for administrator review before private diagnostics can run.`,
           action: 'View authorizations',
           onClick: onViewRequests,
         }
       : {
           title: 'Verify a private asset',
-          message: `${keyAsset.name} needs ownership proof before private diagnostics can run.`,
+          message: `${keyAsset.name} needs administrator approval before private diagnostics can run.`,
           action: isAdmin ? 'Review authorizations' : 'Open authorizations',
           onClick: onViewRequests,
         }
@@ -417,15 +417,15 @@ function DashboardOverview({
     nextStep = {
       title: isAdmin ? 'Authorizations need review' : 'Authorizations in progress',
       message: isAdmin
-        ? `${pendingRequests.length} ownership ${pendingRequests.length === 1 ? 'request is' : 'requests are'} waiting for a decision.`
-        : `${pendingRequests.length} ownership ${pendingRequests.length === 1 ? 'request is' : 'requests are'} waiting for review.`,
+        ? `${pendingRequests.length} authorization ${pendingRequests.length === 1 ? 'request is' : 'requests are'} waiting for a decision.`
+        : `${pendingRequests.length} authorization ${pendingRequests.length === 1 ? 'request is' : 'requests are'} waiting for review.`,
       action: isAdmin ? 'Review requests' : 'View requests',
       onClick: onViewRequests,
     }
   } else if (privateAssetsNeedingAuthorization.length > 0) {
     nextStep = {
       title: 'Unlock private diagnostics',
-      message: `${privateAssetsNeedingAuthorization.length} private ${privateAssetsNeedingAuthorization.length === 1 ? 'asset needs' : 'assets need'} ownership proof before scanning.`,
+      message: `${privateAssetsNeedingAuthorization.length} private ${privateAssetsNeedingAuthorization.length === 1 ? 'asset needs' : 'assets need'} administrator approval before scanning.`,
       action: 'View assets',
       onClick: onViewAssets,
     }
@@ -755,7 +755,7 @@ function ScanCard({ scan, assets, authRequests, onRun, onAddAsset }) {
           </button>
           {needsAuthorization && (
             <p className="dashboard-scan-hint">
-              <Lock size={12} /> Private page — ownership proof required before running.
+              <Lock size={12} /> Private page — administrator approval required before running.
             </p>
           )}
         </div>
@@ -846,8 +846,8 @@ function ScansPossibleSection({
               {verifiedAssets
                 ? 'Your verified pages will unlock new diagnostics as they become available.'
                 : hasRestrictedAssets
-                  ? 'Verify ownership of a private page to unlock additional diagnostics as they ship.'
-                  : 'Add a private page and verify ownership to unlock additional diagnostics as they ship.'}
+                  ? 'Get administrator approval for a private page to unlock additional diagnostics as they ship.'
+                  : 'Add a private page and request administrator approval to unlock additional diagnostics as they ship.'}
             </p>
             {hasRestrictedAssets || verifiedAssets ? (
               <button className="dashboard-scan-link" type="button" onClick={onViewAuthorizations}>
@@ -1106,7 +1106,7 @@ export default function Dashboard({ isAdmin, currentUser }) {
         if (!res.ok) throw new Error('Failed to add asset')
         showAlert(
           formData.asset_type === 'private_page'
-            ? `Asset "${formData.name}" created. Remember to submit physical ownership proof before running scans.`
+            ? `Asset "${formData.name}" created. Request administrator authorization before running private scans.`
             : `Asset "${formData.name}" registered successfully.`
         )
       }
@@ -1153,7 +1153,8 @@ export default function Dashboard({ isAdmin, currentUser }) {
         headers: getAuthHeaders(),
         body: JSON.stringify({ status }),
       })
-      if (!res.ok) throw new Error(`Failed to update request`)
+      const responseData = await res.json()
+      if (!res.ok) throw new Error(responseData.error || 'Failed to update request')
       showAlert(
         status === 'accepted'
           ? `Authorization request #${request.id} accepted.`
@@ -1177,7 +1178,7 @@ export default function Dashboard({ isAdmin, currentUser }) {
         const errorData = await res.json()
         throw new Error(errorData.error || 'Failed to submit authorization request')
       }
-      showAlert('Physical ownership proof submitted! An administrator will review your request.')
+      showAlert('Authorization request submitted! An administrator will review your request.')
       setRequestAuthModal({ isOpen: false, preselectedAssetId: null })
       loadData()
     } catch (err) {
@@ -1220,7 +1221,7 @@ export default function Dashboard({ isAdmin, currentUser }) {
       )
       if (!isAuthorized) {
         showAlert(
-          `Asset "${asset.name}" is a private page and requires proof of physical possession before diagnostics.`,
+          `Asset "${asset.name}" is a private page and requires administrator approval before diagnostics.`,
           'error'
         )
         setRequestAuthModal({ isOpen: true, preselectedAssetId: asset.id })
@@ -1441,7 +1442,7 @@ export default function Dashboard({ isAdmin, currentUser }) {
               description={
                 isAdmin
                   ? 'All network targets, servers, and devices monitored across NetScope.'
-                  : 'Manage your assets and web pages. Private pages require proof of physical possession before scanning.'
+                  : 'Manage your assets and web pages. Private pages require administrator approval before scanning.'
               }
               className="dashboard-panel-full"
             >
@@ -1485,7 +1486,7 @@ export default function Dashboard({ isAdmin, currentUser }) {
               description={
                 isAdmin
                   ? 'Pending verification documents for scanning approval.'
-                  : 'Proof of physical ownership submitted for private page scanning permissions.'
+                  : 'Administrator authorization submitted for private page scanning permissions.'
               }
               className="dashboard-panel-full"
             >
