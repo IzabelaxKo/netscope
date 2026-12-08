@@ -115,3 +115,23 @@ export function runAssetHostDiscovery(assetId, { network, timeout }) {
     timeout,
   })
 }
+
+export function runAssetFullScan(assetId, {
+  ports,
+  probePorts,
+  tlsPort,
+  url,
+  network,
+  timeout,
+  maxWorkers,
+}) {
+  return postDiagnostics(`/assets/${assetId}/full_scan`, {
+    ports,
+    probe_ports: probePorts,
+    tls_port: tlsPort,
+    ...(url ? { url } : {}),
+    ...(network ? { network } : {}),
+    timeout,
+    max_workers: maxWorkers,
+  })
+}

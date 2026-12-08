@@ -1,4 +1,4 @@
-import { Activity, Globe, Link, Lock, Network, Radar } from 'lucide-react'
+import { Activity, Globe, Layers, Link, Lock, Network, Radar } from 'lucide-react'
 
 // Single source of truth for the scans offered in the UI.
 // - `requiresVerification: true` locks a scan until a private page is verified.
@@ -6,6 +6,16 @@ import { Activity, Globe, Link, Lock, Network, Radar } from 'lucide-react'
 // Add new scans here and they appear in both the dashboard overview and the
 // per-asset "Scans" menu automatically.
 export const SCAN_CATALOG = [
+  {
+    id: 'full_scan',
+    mode: 'full_scan',
+    name: 'Full Scan',
+    description: 'Run all diagnostics (Host, Ports, DNS/PTR, HTTP, TLS, Discovery) in one scan.',
+    icon: Layers,
+    tone: 'info',
+    actionLabel: 'Run full scan',
+    requiresVerification: false,
+  },
   {
     id: 'port_scan',
     mode: 'port_scan',

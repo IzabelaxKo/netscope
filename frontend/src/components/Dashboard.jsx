@@ -2,7 +2,6 @@ import { useState, useEffect, useCallback } from 'react'
 import Cookies from 'js-cookie'
 import {
   RefreshCw,
-  Users,
   Server,
   Activity,
   FileCheck,
@@ -11,6 +10,7 @@ import {
   ArrowRight,
   ShieldCheck,
   Lock,
+  Play,
 } from 'lucide-react'
 import UsersTable from './admin/UsersTable.jsx'
 import AssetsTable from './admin/AssetsTable.jsx'
@@ -25,12 +25,14 @@ import {
 } from './admin/Modals.jsx'
 import AssetDiagnosticsModal from './admin/AssetDiagnosticsModal.jsx'
 import { RESTRICTED_ASSET_TYPES, SCAN_CATALOG } from '../constants/scans.js'
+import { getScanTypeLabel } from '../utils/scanReport.js'
 
 const API_BASE = 'http://127.0.0.1:5000'
 
 const adminNavigation = [
   { label: 'Overview', target: 'overview' },
   { label: 'Assets', target: 'assets' },
+  { label: 'Scans', target: 'scans' },
   { label: 'Accounts', target: 'accounts' },
   { label: 'Requests', target: 'requests' },
   { label: 'Activity', target: 'activity' },
@@ -39,6 +41,7 @@ const adminNavigation = [
 const userNavigation = [
   { label: 'Overview', target: 'overview' },
   { label: 'My assets', target: 'assets' },
+  { label: 'Scans', target: 'scans' },
   { label: 'Authorizations', target: 'requests' },
   { label: 'Traffic activity', target: 'activity' },
 ]
@@ -58,145 +61,644 @@ export function DashboardPanel({ id, title, description, action, children, class
   )
 }
 
-function UserDashboardOverview({
+function getScanStatusMeta(status) {
+  const label = (status || 'pending').toLowerCase()
+  if (label === 'completed') return { label, tone: 'success', className: 'badge-green' }
+  if (label === 'failed') return { label, tone: 'error', className: 'badge-red' }
+  if (['pending', 'running', 'in_progress'].includes(label)) {
+    return { label: label.replace('_', ' '), tone: 'warning', className: 'badge-yellow' }
+  }
+  return { label, tone: 'neutral', className: 'badge-blue' }
+}
+
+function formatOverviewTimestamp(value) {
+  if (!value) return '—'
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString()
+}
+
+function getScanResults(scan) {
+  const results = scan?.results_json
+  if (results && typeof results === 'object' && !Array.isArray(results)) return results
+  if (typeof results === 'string') {
+    try {
+      const parsed = JSON.parse(results)
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
+    } catch {
+      return {}
+    }
+  }
+  return {}
+}
+
+function getScanDuration(scan) {
+  const results = getScanResults(scan)
+  const duration = Number(results.total_duration_ms ?? results.response_time_ms)
+  return Number.isFinite(duration) && duration >= 0 ? duration : null
+}
+
+function getScanActivityDays(scanRuns) {
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  const days = Array.from({ length: 7 }, (_, index) => {
+    const date = new Date(today)
+    date.setDate(today.getDate() - (6 - index))
+    return {
+      key: date.toDateString(),
+      label: date.toLocaleDateString(undefined, { weekday: 'short' }),
+      dateLabel: date.toLocaleDateString(),
+      completed: 0,
+      failed: 0,
+      other: 0,
+    }
+  })
+  const dayByKey = new Map(days.map((day) => [day.key, day]))
+
+  scanRuns.forEach((scan) => {
+    const createdAt = new Date(scan.created_at)
+    if (Number.isNaN(createdAt.getTime())) return
+    const day = dayByKey.get(createdAt.toDateString())
+    if (!day) return
+
+    const status = String(scan.status || '').toLowerCase()
+    if (status === 'completed') day.completed += 1
+    else if (status === 'failed') day.failed += 1
+    else day.other += 1
+  })
+
+  return days
+}
+
+function BigScanOverview({
+  asset,
+  activeScan,
+  latestScan,
+  scanRuns,
+  assets,
+  onRunScan,
+  onViewActivity,
+  canRunScan,
+  onRequestAuthorization,
+}) {
+  const activityDays = getScanActivityDays(scanRuns)
+  const maxDailyScans = Math.max(
+    1,
+    ...activityDays.map((day) => day.completed + day.failed + day.other)
+  )
+  const recentScans = [...scanRuns]
+    .sort((first, second) => Number(second.id) - Number(first.id))
+    .slice(0, 4)
+  const latestDuration = latestScan ? getScanDuration(latestScan) : null
+  const recentRunCount = activityDays.reduce(
+    (total, day) => total + day.completed + day.failed + day.other,
+    0
+  )
+  const targetStatus = activeScan
+    ? { label: 'Running', tone: 'running' }
+    : latestScan
+      ? {
+          label: latestScan.status || 'Unknown',
+          tone: getScanStatusMeta(latestScan.status).tone,
+        }
+      : { label: 'No scan data', tone: 'neutral' }
+
+  return (
+    <section className="dashboard-panel dashboard-big-scan" aria-labelledby="big-scan-title">
+      <div className="big-scan-header">
+        <div className="big-scan-heading">
+          <div className="big-scan-heading-title">
+            <p className="dashboard-eyebrow">Scan operations</p>
+            <h2 id="big-scan-title">Big Scan</h2>
+          </div>
+          <span className={`big-scan-status is-${targetStatus.tone}`} role="status">
+            <span className="big-scan-status-dot" />
+            {targetStatus.label}
+          </span>
+        </div>
+        <div className="big-scan-target">
+          <span>Target</span>
+          <strong>{asset?.name || 'No scan target selected'}</strong>
+          {asset?.target && <code>{asset.target}</code>}
+        </div>
+        <div className="big-scan-header-action">
+          {asset && (canRunScan ? (
+            <button
+              className="action-btn action-btn-primary"
+              type="button"
+              onClick={() => onRunScan(asset, 'full_scan')}
+              disabled={Boolean(activeScan)}
+            >
+              <Play size={13} />
+              {activeScan ? 'Scan in progress' : 'Run full scan'}
+            </button>
+          ) : (
+            <button
+              className="dashboard-guidance-action"
+              type="button"
+              onClick={onRequestAuthorization}
+            >
+              Request authorization <ArrowRight size={13} />
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="big-scan-metrics" aria-label="Scan metrics">
+        <article className="big-scan-metric">
+          <span>Runs · 7 days</span>
+          <strong>{recentRunCount}</strong>
+        </article>
+        <article className="big-scan-metric">
+          <span>Completed</span>
+          <strong>{scanRuns.filter((scan) => scan.status === 'completed').length}</strong>
+        </article>
+        <article className="big-scan-metric">
+          <span>Failed</span>
+          <strong>{scanRuns.filter((scan) => scan.status === 'failed').length}</strong>
+        </article>
+        <article className="big-scan-metric">
+          <span>Latest duration</span>
+          <strong>{latestDuration === null ? '—' : `${Math.round(latestDuration)} ms`}</strong>
+        </article>
+      </div>
+
+      <div className="big-scan-details">
+        <section className="big-scan-chart-panel" aria-labelledby="big-scan-chart-title">
+          <div className="big-scan-section-heading">
+            <div>
+              <h3 id="big-scan-chart-title">Scan activity</h3>
+              <p>Saved scan runs · last 7 days</p>
+            </div>
+            <div className="big-scan-legend" aria-hidden="true">
+              <span><i className="is-completed" />Completed</span>
+              <span><i className="is-failed" />Failed</span>
+            </div>
+          </div>
+          <div
+            className="big-scan-chart"
+            role="img"
+            aria-label={`Scan activity for the last 7 days: ${recentRunCount} saved runs`}
+          >
+            {activityDays.map((day) => {
+              const total = day.completed + day.failed + day.other
+              const scale = 76 / maxDailyScans
+              return (
+                <div
+                  className="big-scan-chart-day"
+                  key={day.key}
+                  title={`${day.dateLabel}: ${total} scan${total === 1 ? '' : 's'}`}
+                >
+                  <div className="big-scan-chart-track">
+                    {total ? (
+                      <div className="big-scan-bar">
+                        {day.other > 0 && (
+                          <span className="is-other" style={{ height: `${day.other * scale}px` }} />
+                        )}
+                        {day.failed > 0 && (
+                          <span className="is-failed" style={{ height: `${day.failed * scale}px` }} />
+                        )}
+                        {day.completed > 0 && (
+                          <span className="is-completed" style={{ height: `${day.completed * scale}px` }} />
+                        )}
+                      </div>
+                    ) : (
+                      <span className="big-scan-chart-zero" />
+                    )}
+                  </div>
+                  <span className="big-scan-chart-label">{day.label}</span>
+                </div>
+              )
+            })}
+          </div>
+          {recentRunCount === 0 && (
+            <p className="big-scan-empty-note">No scan activity recorded in the last 7 days.</p>
+          )}
+        </section>
+
+        <section className="big-scan-events" aria-labelledby="big-scan-events-title">
+          <div className="big-scan-section-heading">
+            <div>
+              <h3 id="big-scan-events-title">Recent scan events</h3>
+              <p>Latest saved results</p>
+            </div>
+            <button className="dashboard-scan-link" type="button" onClick={onViewActivity}>
+              View all <ArrowRight size={13} />
+            </button>
+          </div>
+          {recentScans.length ? (
+            <div className="big-scan-event-list">
+              {recentScans.map((scan) => {
+                const eventAsset = assets.find((item) => item.id === scan.asset_id)
+                const status = getScanStatusMeta(scan.status)
+                return (
+                  <article className="big-scan-event" key={scan.id}>
+                    <span className={`big-scan-event-mark is-${status.tone}`} />
+                    <div className="big-scan-event-copy">
+                      <strong>{eventAsset?.name || `Asset #${scan.asset_id}`}</strong>
+                      <span>{getScanTypeLabel(scan)} · #{scan.id}</span>
+                    </div>
+                    <div className="big-scan-event-meta">
+                      <span className={`badge ${status.className}`}>{status.label}</span>
+                      <time>{formatOverviewTimestamp(scan.created_at)}</time>
+                    </div>
+                  </article>
+                )
+              })}
+            </div>
+          ) : (
+            <p className="big-scan-empty-note">Run a scan to see recent events here.</p>
+          )}
+        </section>
+      </div>
+    </section>
+  )
+}
+
+function DashboardOverview({
+  isAdmin,
   assets,
   authRequests,
   scanRuns,
+  assetDiagnostics,
+  activeScan,
   onAddAsset,
   onViewAssets,
+  onViewScans,
   onViewRequests,
   onViewActivity,
+  onRunScan,
 }) {
-  const pendingRequests = authRequests.filter((request) => request.status === 'pending').length
-  const privateAssetsNeedingAuthorization = assets.filter((asset) => {
-    const needsAuthorization = ['private_page', 'private', 'internal'].includes(asset.asset_type)
-    const hasRequest = authRequests.some(
-      (request) => request.asset_id === asset.id && ['accepted', 'pending'].includes(request.status)
+  const restrictedAssets = assets.filter((asset) =>
+    RESTRICTED_ASSET_TYPES.includes(asset.asset_type)
+  )
+  const pendingRequests = authRequests.filter((request) => request.status === 'pending')
+  const acceptedRequests = authRequests.filter((request) => request.status === 'accepted')
+  const rejectedRequests = authRequests.filter((request) => request.status === 'rejected')
+  const completedScans = scanRuns.filter((scan) => scan.status === 'completed')
+  const failedScans = scanRuns.filter((scan) => scan.status === 'failed')
+
+  const sortedScans = [...scanRuns].sort(
+    (first, second) => Number(second.id) - Number(first.id)
+  )
+  const latestScanByAsset = new Map()
+  sortedScans.forEach((scan) => {
+    if (!latestScanByAsset.has(scan.asset_id)) {
+      latestScanByAsset.set(scan.asset_id, scan)
+    }
+  })
+
+  const keyAsset =
+    assets.find((asset) => latestScanByAsset.has(asset.id)) ||
+    assets.find((asset) => {
+      const diagnostics = assetDiagnostics[asset.id]
+      return diagnostics && Object.keys(diagnostics).length > 0
+    }) ||
+    assets[0] ||
+    null
+
+  const keyAssetScan = keyAsset ? latestScanByAsset.get(keyAsset.id) || null : null
+  const keyAssetAuth = keyAsset
+    ? authRequests.find(
+        (request) => request.asset_id === keyAsset.id && request.status === 'accepted'
+      ) ||
+      authRequests.find(
+        (request) => request.asset_id === keyAsset.id && request.status === 'pending'
+      ) ||
+      authRequests.find((request) => request.asset_id === keyAsset.id) ||
+      null
+    : null
+  const keyAssetDiagnostics = keyAsset ? assetDiagnostics[keyAsset.id] : null
+  const keyDiag = keyAssetDiagnostics || {}
+  const keyAssetRestricted = Boolean(
+    keyAsset && RESTRICTED_ASSET_TYPES.includes(keyAsset.asset_type)
+  )
+  const keyAssetAuthorized = !keyAssetRestricted || keyAssetAuth?.status === 'accepted'
+  const keyAssetNeedsAuth = Boolean(keyAsset && keyAssetRestricted && !keyAssetAuthorized)
+  const keyScanMeta = keyAssetScan ? getScanStatusMeta(keyAssetScan.status) : null
+  const scanTarget = activeScan?.asset || keyAsset
+  const scanTargetLatest = scanTarget ? latestScanByAsset.get(scanTarget.id) || null : null
+  const scanTargetRestricted = Boolean(
+    scanTarget && RESTRICTED_ASSET_TYPES.includes(scanTarget.asset_type)
+  )
+  const scanTargetAuthorized = !scanTargetRestricted || authRequests.some(
+    (request) => request.asset_id === scanTarget.id && request.status === 'accepted'
+  )
+
+  const privateAssetsNeedingAuthorization = restrictedAssets.filter((asset) => {
+    return !authRequests.some(
+      (request) =>
+        request.asset_id === asset.id && ['accepted', 'pending'].includes(request.status)
     )
-    return needsAuthorization && !hasRequest
-  }).length
-  const recentScans = [...scanRuns]
-    .sort((first, second) => Number(second.id) - Number(first.id))
-    .slice(0, 2)
+  })
 
   let nextStep
-  if (pendingRequests > 0) {
+  if (!assets.length) {
     nextStep = {
-      message: `${pendingRequests} ownership ${pendingRequests === 1 ? 'request is' : 'requests are'} waiting for review.`,
-      action: 'Review authorizations',
-      onClick: onViewRequests,
-    }
-  } else if (privateAssetsNeedingAuthorization > 0) {
-    nextStep = {
-      message: `${privateAssetsNeedingAuthorization} private ${privateAssetsNeedingAuthorization === 1 ? 'asset needs' : 'assets need'} ownership proof before scanning.`,
-      action: 'View assets',
-      onClick: onViewAssets,
-    }
-  } else if (assets.length === 0) {
-    nextStep = {
-      message: 'Add a device or website to start tracking assets and running analyses.',
+      title: 'Add your first asset',
+      message: 'Register a device, server, or web page to start tracking diagnostics and scan history.',
       action: 'Add an asset',
       onClick: onAddAsset,
     }
-  } else if (scanRuns.length === 0) {
+  } else if (keyAssetNeedsAuth) {
+    nextStep = keyAssetAuth?.status === 'pending'
+      ? {
+          title: 'Authorization pending',
+          message: `${keyAsset.name} is waiting for ownership review before private diagnostics can run.`,
+          action: 'View authorizations',
+          onClick: onViewRequests,
+        }
+      : {
+          title: 'Verify a private asset',
+          message: `${keyAsset.name} needs ownership proof before private diagnostics can run.`,
+          action: isAdmin ? 'Review authorizations' : 'Open authorizations',
+          onClick: onViewRequests,
+        }
+  } else if (pendingRequests.length > 0) {
     nextStep = {
-      message: 'No analyses have been run yet. Choose an asset to start your first scan.',
-      action: 'Choose an asset',
+      title: isAdmin ? 'Authorizations need review' : 'Authorizations in progress',
+      message: isAdmin
+        ? `${pendingRequests.length} ownership ${pendingRequests.length === 1 ? 'request is' : 'requests are'} waiting for a decision.`
+        : `${pendingRequests.length} ownership ${pendingRequests.length === 1 ? 'request is' : 'requests are'} waiting for review.`,
+      action: isAdmin ? 'Review requests' : 'View requests',
+      onClick: onViewRequests,
+    }
+  } else if (privateAssetsNeedingAuthorization.length > 0) {
+    nextStep = {
+      title: 'Unlock private diagnostics',
+      message: `${privateAssetsNeedingAuthorization.length} private ${privateAssetsNeedingAuthorization.length === 1 ? 'asset needs' : 'assets need'} ownership proof before scanning.`,
+      action: 'View assets',
       onClick: onViewAssets,
+    }
+  } else if (failedScans.length > 0) {
+    nextStep = {
+      title: 'Review failed scans',
+      message: `${failedScans.length} ${failedScans.length === 1 ? 'scan needs' : 'scans need'} attention before you continue.`,
+      action: 'View activity',
+      onClick: onViewActivity,
+    }
+  } else if (!scanRuns.length) {
+    nextStep = {
+      title: 'Run your first scan',
+      message: 'Choose a diagnostic and a target to start building your scan history.',
+      action: 'Browse scans',
+      onClick: onViewScans,
     }
   } else {
     nextStep = {
-      message: 'Review your latest analyses or open an asset to run another scan.',
-      action: 'View analysis history',
-      onClick: onViewActivity,
+      title: 'Keep diagnostics current',
+      message: keyAsset
+        ? `Run a full scan against ${keyAsset.name} to refresh host, port, DNS, HTTP, TLS, and discovery results.`
+        : 'Run a scan to refresh diagnostics for your assets.',
+      action: 'Run full scan',
+      onClick: () => (keyAsset ? onRunScan(keyAsset, 'full_scan') : onViewScans()),
     }
   }
 
+  const keyAuthBadge = !keyAsset
+    ? null
+    : !keyAssetRestricted
+      ? { label: 'Public target', className: 'badge-blue' }
+      : keyAssetAuth?.status === 'accepted'
+        ? { label: 'Authorized', className: 'badge-green' }
+        : keyAssetAuth?.status === 'pending'
+          ? { label: 'Authorization pending', className: 'badge-yellow' }
+          : keyAssetAuth?.status === 'rejected'
+            ? { label: 'Authorization rejected', className: 'badge-red' }
+            : { label: 'Authorization required', className: 'badge-yellow' }
+
   return (
-    <section className="dashboard-user-overview" aria-label="Workspace overview">
-      <aside className="dashboard-user-guidance" aria-labelledby="dashboard-next-steps-title">
-        <div>
-          <p className="dashboard-eyebrow">Workspace</p>
-          <h2 id="dashboard-next-steps-title">Next steps</h2>
-        </div>
-        <p>{nextStep.message}</p>
-        <button className="dashboard-guidance-action" type="button" onClick={nextStep.onClick}>
-          {nextStep.action} <ArrowRight size={15} />
-        </button>
-      </aside>
+    <section className="dashboard-overview" aria-label="Dashboard overview">
+      <div className="dashboard-stat-grid dashboard-overview-stats">
+        <article className="dashboard-stat-card">
+          <div className="dashboard-stat-heading">
+            <h2>Assets</h2>
+            <span className="dashboard-stat-icon dashboard-stat-icon-info" aria-hidden="true">
+              <Server size={17} />
+            </span>
+          </div>
+          <p className="dashboard-stat-value">{assets.length}</p>
+          <p className="dashboard-stat-note">
+            {restrictedAssets.length} private · {assets.length - restrictedAssets.length} open
+          </p>
+        </article>
 
-      <div className="landing-preview-card dashboard-user-preview-card">
-        <div className="terminal-header">
-          <span className="terminal-title">NetScope workspace</span>
-          <span className="preview-live dashboard-preview-label">Overview</span>
-        </div>
+        <article className="dashboard-stat-card">
+          <div className="dashboard-stat-heading">
+            <h2>Pending auth</h2>
+            <span
+              className={`dashboard-stat-icon ${
+                pendingRequests.length
+                  ? 'dashboard-stat-icon-warning'
+                  : 'dashboard-stat-icon-success'
+              }`}
+              aria-hidden="true"
+            >
+              <FileCheck size={17} />
+            </span>
+          </div>
+          <p className="dashboard-stat-value">{pendingRequests.length}</p>
+          <p className="dashboard-stat-note">
+            {acceptedRequests.length} approved · {rejectedRequests.length} rejected
+          </p>
+        </article>
 
-        <div className="terminal-body">
-          <div className="preview-toolbar">
+        <article className="dashboard-stat-card">
+          <div className="dashboard-stat-heading">
+            <h2>Completed scans</h2>
+            <span className="dashboard-stat-icon dashboard-stat-icon-success" aria-hidden="true">
+              <Activity size={17} />
+            </span>
+          </div>
+          <p className="dashboard-stat-value">{completedScans.length}</p>
+          <p className="dashboard-stat-note">{scanRuns.length} total runs</p>
+        </article>
+
+        <article className="dashboard-stat-card">
+          <div className="dashboard-stat-heading">
+            <h2>Failed scans</h2>
+            <span
+              className={`dashboard-stat-icon ${
+                failedScans.length
+                  ? 'dashboard-stat-icon-warning'
+                  : 'dashboard-stat-icon-success'
+              }`}
+              aria-hidden="true"
+            >
+              <AlertCircle size={17} />
+            </span>
+          </div>
+          <p className="dashboard-stat-value">{failedScans.length}</p>
+          <p className="dashboard-stat-note">
+            {failedScans.length ? 'Needs attention' : 'No failures'}
+          </p>
+        </article>
+      </div>
+
+      <BigScanOverview
+        asset={scanTarget}
+        activeScan={activeScan}
+        latestScan={scanTargetLatest}
+        scanRuns={scanRuns}
+        assets={assets}
+        onRunScan={onRunScan}
+        onViewActivity={onViewActivity}
+        canRunScan={scanTargetAuthorized}
+        onRequestAuthorization={onViewRequests}
+      />
+
+      <div className="dashboard-overview-grid">
+        <section className="dashboard-panel dashboard-overview-card">
+          <div className="dashboard-panel-heading">
             <div>
-              <span className="preview-eyebrow">Workspace snapshot</span>
-              <strong>{assets.length} {assets.length === 1 ? 'asset' : 'assets'} monitored</strong>
+              <p className="dashboard-eyebrow">Key asset</p>
+              <h2>{keyAsset ? keyAsset.name : 'No assets yet'}</h2>
             </div>
-            <Activity size={17} className="dashboard-preview-icon" aria-hidden="true" />
+            <button className="dashboard-scan-link" type="button" onClick={onViewAssets}>
+              All assets <ArrowRight size={13} />
+            </button>
           </div>
 
-          <div className="preview-kpis">
-            <div>
-              <span>Assets</span>
-              <strong>{assets.length}</strong>
-            </div>
-            <div>
-              <span>Analyses</span>
-              <strong>{scanRuns.length}</strong>
-            </div>
-            <div>
-              <span>In review</span>
-              <strong className={pendingRequests ? 'preview-warning' : 'preview-positive'}>
-                {pendingRequests}
-              </strong>
-            </div>
-          </div>
-
-          <div className="preview-events dashboard-user-events">
-            {recentScans.length ? recentScans.map((scan) => {
-              const asset = assets.find((item) => item.id === scan.asset_id)
-              const status = (scan.status || 'pending').toLowerCase()
-              const statusTone = status === 'completed'
-                ? 'success'
-                : status === 'failed'
-                  ? 'error'
-                  : ['pending', 'running', 'in_progress'].includes(status)
-                    ? 'warning'
-                  : 'neutral'
-
-              return (
-                <div className="preview-event" key={scan.id}>
-                  <span className={`preview-event-icon dashboard-event-icon-${statusTone}`}>
-                    <Activity size={14} />
-                  </span>
-                  <div>
-                    <strong>{asset?.name || `Asset #${scan.asset_id}`}</strong>
-                    <span>Analysis #{scan.id}</span>
-                  </div>
-                  <span className={`preview-event-state dashboard-event-state-${statusTone}`}>
-                    {status}
+          <div className="dashboard-overview-body">
+            {keyAsset ? (
+              <>
+                <div className="dashboard-overview-asset-head">
+                  <p className="dashboard-overview-target table-cell-mono">{keyAsset.target}</p>
+                  <span
+                    className={`badge ${keyAssetRestricted ? 'badge-yellow' : 'badge-blue'}`}
+                  >
+                    {keyAsset.asset_type}
                   </span>
                 </div>
-              )
-            }) : (
-              <div className="dashboard-user-no-activity">
-                <span className="preview-event-icon preview-event-blue">
-                  <Activity size={14} />
-                </span>
-                <div>
-                  <strong>No analyses yet</strong>
-                  <span>Add an asset to get started</span>
+
+                <div className="asset-diag-inline">
+                  {keyDiag.hostCheck && (
+                    <span
+                      className={`asset-diag-pill ${
+                        keyDiag.hostCheck.online ? 'is-online' : 'is-offline'
+                      }`}
+                    >
+                      <span
+                        className={`diag-beacon-dot ${
+                          keyDiag.hostCheck.online
+                            ? 'diag-beacon-online'
+                            : 'diag-beacon-offline'
+                        }`}
+                      />
+                      {keyDiag.hostCheck.online ? 'Online' : 'Offline'} ·{' '}
+                      {keyDiag.hostCheck.response_time_ms}ms
+                    </span>
+                  )}
+                  {keyDiag.portScan && (
+                    <span className="asset-diag-pill is-ports">
+                      {keyDiag.portScan.summary?.open ?? 0}/
+                      {keyDiag.portScan.summary?.total ?? 0} open
+                    </span>
+                  )}
+                  {keyDiag.hostDiscovery && (
+                    <span className="asset-diag-pill is-hosts">
+                      {keyDiag.hostDiscovery.summary?.discovered ?? 0} hosts
+                    </span>
+                  )}
+                  {!keyDiag.hostCheck && !keyDiag.portScan && !keyDiag.hostDiscovery && (
+                    <span className="badge badge-gray">No diagnostics yet</span>
+                  )}
                 </div>
+
+                <div className="dashboard-overview-status-row">
+                  {keyAuthBadge && (
+                    <span className={`badge ${keyAuthBadge.className}`}>{keyAuthBadge.label}</span>
+                  )}
+                  {keyScanMeta && (
+                    <span className={`badge ${keyScanMeta.className}`}>
+                      Last scan {keyScanMeta.label}
+                    </span>
+                  )}
+                  {keyAssetScan?.created_at && (
+                    <span>{formatOverviewTimestamp(keyAssetScan.created_at)}</span>
+                  )}
+                </div>
+
+                <div className="dashboard-overview-actions">
+                  {keyAssetAuthorized ? (
+                    <button
+                      className="action-btn action-btn-primary"
+                      type="button"
+                      onClick={() => onRunScan(keyAsset, 'full_scan')}
+                    >
+                      <Play size={13} /> Run full scan
+                    </button>
+                  ) : (
+                    <button
+                      className="dashboard-guidance-action"
+                      type="button"
+                      onClick={onViewRequests}
+                    >
+                      {keyAssetAuth?.status === 'pending'
+                        ? 'Check authorization'
+                        : 'Request authorization'}{' '}
+                      <ArrowRight size={13} />
+                    </button>
+                  )}
+                  <button
+                    className="action-btn action-btn-outline"
+                    type="button"
+                    onClick={onViewAssets}
+                  >
+                    Manage assets
+                  </button>
+                </div>
+              </>
+            ) : (
+              <div className="dashboard-overview-empty">
+                <p>Add a device or website to see its diagnostics here.</p>
+                <button className="action-btn action-btn-primary" type="button" onClick={onAddAsset}>
+                  Add asset
+                </button>
               </div>
             )}
           </div>
-        </div>
+        </section>
+
+        <section className="dashboard-panel dashboard-overview-card">
+          <div className="dashboard-panel-heading">
+            <div>
+              <p className="dashboard-eyebrow">Next action</p>
+              <h2>{nextStep.title}</h2>
+            </div>
+          </div>
+
+          <div className="dashboard-overview-body">
+            <p className="dashboard-overview-message">{nextStep.message}</p>
+            <button className="dashboard-guidance-action" type="button" onClick={nextStep.onClick}>
+              {nextStep.action} <ArrowRight size={14} />
+            </button>
+
+            <div className="dashboard-overview-mini-grid">
+              <div className="dashboard-overview-mini">
+                <span>Authorizations</span>
+                <strong>{pendingRequests.length} pending</strong>
+                <p>
+                  {acceptedRequests.length} approved · {rejectedRequests.length} rejected
+                </p>
+                <button className="dashboard-scan-link" type="button" onClick={onViewRequests}>
+                  Open authorizations <ArrowRight size={13} />
+                </button>
+              </div>
+              <div className="dashboard-overview-mini">
+                <span>Scans</span>
+                <strong>{completedScans.length} completed</strong>
+                <p>
+                  {failedScans.length} failed · {scanRuns.length} total
+                </p>
+                <button className="dashboard-scan-link" type="button" onClick={onViewScans}>
+                  Browse scans <ArrowRight size={13} />
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
       </div>
+
     </section>
   )
 }
@@ -386,6 +888,7 @@ export default function Dashboard({ isAdmin, currentUser }) {
   const [confirmDialog, setConfirmDialog] = useState({ isOpen: false, title: '', message: '', onConfirm: null })
   const [scanModal, setScanModal] = useState({ isOpen: false, scan: null })
   const [diagModal, setDiagModal] = useState({ isOpen: false, asset: null, mode: 'port_scan', openSeq: 0 })
+  const [activeFullScan, setActiveFullScan] = useState(null)
   const [assetDiagnostics, setAssetDiagnostics] = useState({})
 
   const showAlert = (message, type = 'success') => {
@@ -733,12 +1236,41 @@ export default function Dashboard({ isAdmin, currentUser }) {
     }))
   }
 
+  const handleFullScanStateChange = (asset, isRunning, runId) => {
+    setActiveFullScan((current) => {
+      if (isRunning) return { asset, runId }
+      return current?.runId === runId ? null : current
+    })
+  }
+
   const handleDiagnosticsComplete = (asset, mode, result) => {
     setAssetDiagnostics((prev) => ({
       ...prev,
       [asset.id]: {
         ...prev[asset.id],
-        ...(mode === 'port_scan'
+        ...(mode === 'full_scan'
+          ? {
+              fullScan: result,
+              ...(result?.modules?.host_check && !result.modules.host_check.skipped
+                ? { hostCheck: result.modules.host_check }
+                : {}),
+              ...(result?.modules?.port_scan && !result.modules.port_scan.skipped
+                ? { portScan: result.modules.port_scan }
+                : {}),
+              ...(result?.modules?.dns_lookup && !result.modules.dns_lookup.skipped
+                ? { dnsLookup: result.modules.dns_lookup }
+                : {}),
+              ...(result?.modules?.http_check && !result.modules.http_check.skipped
+                ? { httpCheck: result.modules.http_check }
+                : {}),
+              ...(result?.modules?.tls_check && !result.modules.tls_check.skipped
+                ? { tlsCheck: result.modules.tls_check }
+                : {}),
+              ...(result?.modules?.host_discovery && !result.modules.host_discovery.skipped
+                ? { hostDiscovery: result.modules.host_discovery }
+                : {}),
+            }
+          : mode === 'port_scan'
           ? { portScan: result }
           : mode === 'host_check'
             ? { hostCheck: result }
@@ -752,7 +1284,15 @@ export default function Dashboard({ isAdmin, currentUser }) {
       },
     }))
 
-    if (mode === 'port_scan') {
+    if (mode === 'full_scan') {
+      const completed = result?.summary?.completed ?? 0
+      const total = result?.summary?.total_modules ?? 0
+      const failed = result?.summary?.failed ?? 0
+      showAlert(
+        `Full scan finished for "${asset.name}": ${completed}/${total} module(s) succeeded${failed ? `, ${failed} failed` : ''}.`,
+        result?.error ? 'error' : 'success'
+      )
+    } else if (mode === 'port_scan') {
       const openCount = result?.summary?.open ?? 0
       const totalCount = result?.summary?.total ?? 0
       showAlert(`Port scan finished for "${asset.name}": ${openCount}/${totalCount} open.`)
@@ -790,14 +1330,6 @@ export default function Dashboard({ isAdmin, currentUser }) {
     loadData()
   }
 
-  // Dynamic Stat Cards
-  const adminStats = [
-    { label: 'Registered accounts', value: users.length, note: `${users.filter((u) => u.role === 'admin').length} administrator accounts`, icon: Users, tone: 'info' },
-    { label: 'Monitored assets', value: assets.length, note: 'Network nodes and services', icon: Server, tone: 'info' },
-    { label: 'Pending authorizations', value: authRequests.filter((r) => r.status === 'pending').length, note: 'Awaiting review', icon: FileCheck, tone: 'warning' },
-    { label: 'Diagnostic runs', value: scanRuns.length, note: `${scanRuns.filter((s) => s.status === 'completed').length} completed analyses`, icon: Activity, tone: 'info' },
-  ]
-
   return (
     <div className={`dashboard-shell ${isAdmin ? 'dashboard-shell-admin' : 'dashboard-shell-user'}`}>
       <aside className="dashboard-sidebar">
@@ -824,11 +1356,21 @@ export default function Dashboard({ isAdmin, currentUser }) {
         <header className="dashboard-page-header">
           <div>
             <p className="dashboard-eyebrow">NetScope / {isAdmin ? 'Administration' : 'User Workspace'}</p>
-            <h1>{isAdmin ? 'Admin Dashboard' : activeTab === 'overview' ? 'Your network, at a glance' : 'Your workspace'}</h1>
+            <h1>
+              {activeTab === 'scans'
+                ? 'Run a diagnostic scan'
+                : isAdmin
+                  ? 'Admin Dashboard'
+                  : activeTab === 'overview'
+                    ? 'Your network, at a glance'
+                    : 'Your workspace'}
+            </h1>
             <p className="dashboard-description">
-              {isAdmin
-                ? 'Manage accounts, monitor network assets, review authorizations, and understand diagnostic activity.'
-                : 'Review your assets, authorization requests, and recent analysis results.'}
+              {activeTab === 'scans'
+                ? 'Pick a diagnostic, choose the target asset, and launch the scan from one place.'
+                : isAdmin
+                  ? 'Manage accounts, monitor network assets, review authorizations, and understand diagnostic activity.'
+                  : 'Review your assets, authorization requests, and recent analysis results.'}
             </p>
           </div>
           <div className="dashboard-actions-bar">
@@ -860,47 +1402,39 @@ export default function Dashboard({ isAdmin, currentUser }) {
           </div>
         )}
 
-        {/* STATS SECTION */}
-        {isAdmin ? (
-          <section className="dashboard-stat-grid" aria-label="Summary">
-            {adminStats.map((item) => (
-              <article className="dashboard-stat-card" key={item.label}>
-                <div className="dashboard-stat-heading">
-                  <h2>{item.label}</h2>
-                  <span className={`dashboard-stat-icon dashboard-stat-icon-${item.tone}`} aria-hidden="true">
-                    <item.icon size={18} />
-                  </span>
-                </div>
-                <p className="dashboard-stat-value">{isLoading ? '...' : item.value}</p>
-                <p className="dashboard-stat-note">{item.note}</p>
-              </article>
-            ))}
-          </section>
-        ) : activeTab === 'overview' ? (
-          <>
-            <UserDashboardOverview
-              assets={assets}
-              authRequests={authRequests}
-              scanRuns={scanRuns}
-              onAddAsset={() => setAssetModal({ isOpen: true, isEdit: false, data: null })}
-              onViewAssets={() => setActiveTab('assets')}
-              onViewRequests={() => setActiveTab('requests')}
-              onViewActivity={() => setActiveTab('activity')}
-            />
-            <ScansPossibleSection
-              assets={assets}
-              authRequests={authRequests}
-              onRunScan={handleOpenDiagnostics}
-              onAddAsset={() => setAssetModal({ isOpen: true, isEdit: false, data: null })}
-              onViewAuthorizations={() => setActiveTab('requests')}
-            />
-          </>
-        ) : null}
+        {/* OVERVIEW */}
+        {activeTab === 'overview' && (
+          <DashboardOverview
+            isAdmin={isAdmin}
+            assets={assets}
+            authRequests={authRequests}
+            scanRuns={scanRuns}
+            assetDiagnostics={assetDiagnostics}
+            activeScan={activeFullScan}
+            onAddAsset={() => setAssetModal({ isOpen: true, isEdit: false, data: null })}
+            onViewAssets={() => setActiveTab('assets')}
+            onViewScans={() => setActiveTab('scans')}
+            onViewRequests={() => setActiveTab('requests')}
+            onViewActivity={() => setActiveTab('activity')}
+            onRunScan={handleOpenDiagnostics}
+          />
+        )}
+
+        {/* SCANS SECTION */}
+        {activeTab === 'scans' && (
+          <ScansPossibleSection
+            assets={assets}
+            authRequests={authRequests}
+            onRunScan={handleOpenDiagnostics}
+            onAddAsset={() => setAssetModal({ isOpen: true, isEdit: false, data: null })}
+            onViewAuthorizations={() => setActiveTab('requests')}
+          />
+        )}
 
         {/* MAIN CONTENT SECTIONS */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
           {/* Assets Section (Both Admin and User) */}
-          {(activeTab === 'assets' || (isAdmin && activeTab === 'overview')) && (
+          {activeTab === 'assets' && (
             <DashboardPanel
               id="assets"
               title={isAdmin ? 'Monitored Assets' : 'My Monitored Assets'}
@@ -927,7 +1461,7 @@ export default function Dashboard({ isAdmin, currentUser }) {
           )}
 
           {/* Accounts Section (Admin Only) */}
-          {isAdmin && (activeTab === 'overview' || activeTab === 'accounts') && (
+          {isAdmin && activeTab === 'accounts' && (
             <DashboardPanel
               id="accounts"
               title="User Accounts"
@@ -944,7 +1478,7 @@ export default function Dashboard({ isAdmin, currentUser }) {
           )}
 
           {/* Authorization Requests Section */}
-          {(activeTab === 'requests' || (isAdmin && activeTab === 'overview')) && (
+          {activeTab === 'requests' && (
             <DashboardPanel
               id="requests"
               title={isAdmin ? 'Authorization Requests' : 'Ownership Authorizations'}
@@ -968,7 +1502,7 @@ export default function Dashboard({ isAdmin, currentUser }) {
           )}
 
           {/* Scan Runs / Activity Section */}
-          {(activeTab === 'activity' || (isAdmin && activeTab === 'overview')) && (
+          {activeTab === 'activity' && (
             <DashboardPanel
               id="activity"
               title={isAdmin ? 'Network Activity & Diagnostic Runs' : 'My Diagnostic Runs'}
@@ -984,7 +1518,7 @@ export default function Dashboard({ isAdmin, currentUser }) {
                 assets={assets}
                 isAdmin={isAdmin}
                 onViewDetails={(scan) => setScanModal({ isOpen: true, scan })}
-                onNewScan={!isAdmin ? () => setActiveTab('assets') : undefined}
+                onNewScan={() => setActiveTab('scans')}
               />
             </DashboardPanel>
           )}
@@ -1045,6 +1579,9 @@ export default function Dashboard({ isAdmin, currentUser }) {
           initialResults={diagModal.asset ? assetDiagnostics[diagModal.asset.id] : null}
           onClose={() => setDiagModal((prev) => ({ ...prev, isOpen: false }))}
           onScanComplete={handleDiagnosticsComplete}
+          onFullScanStateChange={(asset, isRunning) =>
+            handleFullScanStateChange(asset, isRunning, diagModal.openSeq)
+          }
         />
       )}
     </div>

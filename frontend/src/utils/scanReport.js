@@ -257,6 +257,52 @@ function formatHostDiscovery(lines, results) {
   })
 }
 
+function formatFullScan(lines, results) {
+  if (results.error) {
+    lines.push(`Error: ${results.error}`)
+  }
+
+  const summary = results.summary || {}
+  pushSection(lines, 'Full scan summary')
+  lines.push(`Completed modules: ${summary.completed ?? 0}`)
+  lines.push(`Failed modules: ${summary.failed ?? 0}`)
+  lines.push(`Skipped modules: ${summary.skipped ?? 0}`)
+  lines.push(`Total modules: ${summary.total_modules ?? 0}`)
+  lines.push(`Duration: ${formatMs(results.total_duration_ms)}`)
+
+  const modules = results.modules && typeof results.modules === 'object' ? results.modules : {}
+  const labels = [
+    ['host_check', 'Host Checker'],
+    ['port_scan', 'Port Scanner'],
+    ['dns_lookup', 'DNS Lookup'],
+    ['ptr_lookup', 'Reverse DNS (PTR)'],
+    ['http_check', 'HTTP Checker'],
+    ['tls_check', 'TLS Checker'],
+    ['host_discovery', 'Host Discovery'],
+  ]
+
+  labels.forEach(([key, label]) => {
+    const mod = modules[key]
+    if (!mod) return
+    if (mod.skipped) {
+      pushSection(lines, `${label} (skipped)`)
+      lines.push(`Reason: ${mod.reason || 'Skipped'}`)
+      return
+    }
+    if (key === 'host_check') formatHostCheck(lines, mod)
+    else if (key === 'port_scan') formatPortScan(lines, mod)
+    else if (key === 'dns_lookup') formatDnsLookup(lines, mod)
+    else if (key === 'ptr_lookup') {
+      pushSection(lines, label)
+      if (mod.error) lines.push(`Error: ${mod.error}`)
+      lines.push(`IP: ${mod.ip || '—'}`)
+      lines.push(`Hostnames: ${Array.isArray(mod.hostnames) && mod.hostnames.length ? mod.hostnames.join(', ') : '(none)'}`)
+    } else if (key === 'http_check') formatHttpCheck(lines, mod)
+    else if (key === 'tls_check') formatTlsCheck(lines, mod)
+    else if (key === 'host_discovery') formatHostDiscovery(lines, mod)
+  })
+}
+
 function flattenValue(value, prefix, lines) {
   if (value === null || value === undefined) {
     lines.push(`${prefix}: —`)
@@ -336,6 +382,8 @@ export function formatScanResults(scan) {
     formatTlsCheck(lines, results)
   } else if (type === 'host_discovery') {
     formatHostDiscovery(lines, results)
+  } else if (type === 'full_scan') {
+    formatFullScan(lines, results)
   } else {
     pushSection(lines, 'Results')
     flattenValue(results, '', lines)

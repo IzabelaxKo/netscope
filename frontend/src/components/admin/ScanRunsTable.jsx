@@ -40,6 +40,8 @@ export default function ScanRunsTable({
         return 'badge-green'
       case 'host_discovery':
         return 'badge-yellow'
+      case 'full_scan':
+        return 'badge-blue'
       default:
         return 'badge-gray'
     }
@@ -76,7 +78,7 @@ export default function ScanRunsTable({
           <span style={{ display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--text-muted)', fontSize: '0.8rem' }}>
             <Activity size={14} /> Total Scans: {scanRuns.length}
           </span>
-          {!isAdmin && onNewScan && (
+          {onNewScan && (
             <button className="action-btn action-btn-primary" type="button" onClick={onNewScan}>
               <Play size={13} /> Run Scan
             </button>

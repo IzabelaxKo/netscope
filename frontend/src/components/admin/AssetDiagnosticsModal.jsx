@@ -4,6 +4,7 @@ import {
   Radar,
   Activity,
   Globe,
+  Layers,
   Link,
   Lock,
   Network,
@@ -18,6 +19,7 @@ import {
 import {
   parsePortsInput,
   runAssetDnsLookup,
+  runAssetFullScan,
   runAssetHostCheck,
   runAssetHostDiscovery,
   runAssetHttpCheck,
@@ -59,6 +61,7 @@ export default function AssetDiagnosticsModal({
   initialResults = null,
   onClose,
   onScanComplete,
+  onFullScanStateChange,
 }) {
   const [mode, setMode] = useState(initialMode)
 
@@ -106,6 +109,22 @@ export default function AssetDiagnosticsModal({
   const [discoveryError, setDiscoveryError] = useState('')
   const [discoveryResult, setDiscoveryResult] = useState(
     initialResults?.hostDiscovery || null
+  )
+
+  // Full scan inputs & state
+  const [fullPorts, setFullPorts] = useState('22, 80, 443, 8080')
+  const [fullProbePorts, setFullProbePorts] = useState('80, 443, 22, 8080')
+  const [fullTlsPort, setFullTlsPort] = useState('443')
+  const [fullUrl, setFullUrl] = useState(asset?.target || '')
+  const [fullNetwork, setFullNetwork] = useState(
+    getDefaultDiscoveryNetwork(asset?.target)
+  )
+  const [fullTimeout, setFullTimeout] = useState('3.0')
+  const [fullWorkers, setFullWorkers] = useState('20')
+  const [isRunningFullScan, setIsRunningFullScan] = useState(false)
+  const [fullScanError, setFullScanError] = useState('')
+  const [fullScanResult, setFullScanResult] = useState(
+    initialResults?.fullScan || null
   )
 
   if (!isOpen || !asset) return null
@@ -300,13 +319,70 @@ export default function AssetDiagnosticsModal({
     }
   }
 
+  const handleRunFullScan = async (e) => {
+    e.preventDefault()
+    setFullScanError('')
+
+    const { ports, error: portsValidationError } = parsePortsInput(fullPorts)
+    if (portsValidationError) {
+      setFullScanError(portsValidationError)
+      return
+    }
+
+    const { ports: probePorts, error: probeValidationError } = parsePortsInput(fullProbePorts)
+    if (probeValidationError) {
+      setFullScanError(probeValidationError)
+      return
+    }
+
+    const parsedTlsPort = Number(fullTlsPort)
+    if (!Number.isInteger(parsedTlsPort) || parsedTlsPort < 1 || parsedTlsPort > 65535) {
+      setFullScanError('TLS port must be a whole number between 1 and 65535.')
+      return
+    }
+
+    const parsedTimeout = Number(fullTimeout)
+    if (!Number.isFinite(parsedTimeout) || parsedTimeout < 0.1 || parsedTimeout > 5.0) {
+      setFullScanError('Timeout must be between 0.1 and 5.0 seconds.')
+      return
+    }
+
+    const parsedWorkers = Number(fullWorkers)
+    if (!Number.isInteger(parsedWorkers) || parsedWorkers < 1 || parsedWorkers > 20) {
+      setFullScanError('Max workers must be a whole number between 1 and 20.')
+      return
+    }
+
+    setIsRunningFullScan(true)
+    onFullScanStateChange?.(asset, true)
+    try {
+      const response = await runAssetFullScan(asset.id, {
+        ports,
+        probePorts,
+        tlsPort: parsedTlsPort,
+        url: fullUrl.trim() || undefined,
+        network: fullNetwork.trim() || undefined,
+        timeout: parsedTimeout,
+        maxWorkers: parsedWorkers,
+      })
+      setFullScanResult(response.result)
+      onScanComplete?.(asset, 'full_scan', response.result)
+    } catch (err) {
+      setFullScanError(err instanceof Error ? err.message : 'Full scan failed.')
+    } finally {
+      setIsRunningFullScan(false)
+      onFullScanStateChange?.(asset, false)
+    }
+  }
+
   const isBusy =
     isScanningPorts ||
     isCheckingHost ||
     isLookingUpDns ||
     isCheckingHttp ||
     isCheckingTls ||
-    isDiscoveringHosts
+    isDiscoveringHosts ||
+    isRunningFullScan
 
   return (
     <div className="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="diag-modal-title" onClick={onClose}>
@@ -325,6 +401,16 @@ export default function AssetDiagnosticsModal({
         </div>
 
         <div className="diag-mode-tabs" role="tablist" aria-label="Diagnostic tool">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'full_scan'}
+            className={`diag-mode-tab ${mode === 'full_scan' ? 'is-active' : ''}`}
+            onClick={() => setMode('full_scan')}
+          >
+            <Layers size={15} />
+            <span>Full Scan</span>
+          </button>
           <button
             type="button"
             role="tab"
@@ -391,7 +477,292 @@ export default function AssetDiagnosticsModal({
           <div className="diag-progress-bar" />
         </div>
 
-        {mode === 'port_scan' ? (
+        {mode === 'full_scan' ? (
+          <div role="tabpanel" className="diag-panel-body">
+            <form className="modal-form" onSubmit={handleRunFullScan}>
+              {fullScanError && (
+                <div className="dashboard-alert dashboard-alert-error diag-inline-alert" role="alert">
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                    <AlertCircle size={15} />
+                    {fullScanError}
+                  </span>
+                </div>
+              )}
+
+              <div className="diag-form-row">
+                <div className="modal-form-group">
+                  <label htmlFor="diag-full-ports">Port Scan Ports</label>
+                  <input
+                    id="diag-full-ports"
+                    className="diag-mono-input"
+                    type="text"
+                    value={fullPorts}
+                    onChange={(e) => {
+                      setFullPorts(e.target.value)
+                      setFullScanError('')
+                    }}
+                    disabled={isRunningFullScan}
+                    required
+                  />
+                </div>
+                <div className="modal-form-group">
+                  <label htmlFor="diag-full-probe-ports">Host Probe Ports</label>
+                  <input
+                    id="diag-full-probe-ports"
+                    className="diag-mono-input"
+                    type="text"
+                    value={fullProbePorts}
+                    onChange={(e) => {
+                      setFullProbePorts(e.target.value)
+                      setFullScanError('')
+                    }}
+                    disabled={isRunningFullScan}
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="diag-form-row">
+                <div className="modal-form-group">
+                  <label htmlFor="diag-full-url">HTTP URL (optional override)</label>
+                  <input
+                    id="diag-full-url"
+                    className="diag-mono-input"
+                    type="text"
+                    value={fullUrl}
+                    onChange={(e) => {
+                      setFullUrl(e.target.value)
+                      setFullScanError('')
+                    }}
+                    placeholder="e.g. https://example.com"
+                    disabled={isRunningFullScan}
+                  />
+                </div>
+                <div className="modal-form-group">
+                  <label htmlFor="diag-full-network">Local IPv4 Subnet (optional ARP)</label>
+                  <input
+                    id="diag-full-network"
+                    className="diag-mono-input"
+                    type="text"
+                    value={fullNetwork}
+                    onChange={(e) => {
+                      setFullNetwork(e.target.value)
+                      setFullScanError('')
+                    }}
+                    placeholder="e.g. 192.168.1.0/24"
+                    disabled={isRunningFullScan}
+                  />
+                </div>
+              </div>
+
+              <div className="diag-form-row">
+                <div className="modal-form-group">
+                  <label htmlFor="diag-full-tls-port">TLS Port</label>
+                  <input
+                    id="diag-full-tls-port"
+                    className="diag-mono-input"
+                    type="number"
+                    min="1"
+                    max="65535"
+                    value={fullTlsPort}
+                    onChange={(e) => {
+                      setFullTlsPort(e.target.value)
+                      setFullScanError('')
+                    }}
+                    disabled={isRunningFullScan}
+                    required
+                  />
+                </div>
+                <div className="modal-form-group">
+                  <label htmlFor="diag-full-timeout">Timeout (0.1–5.0s)</label>
+                  <input
+                    id="diag-full-timeout"
+                    className="diag-mono-input"
+                    type="number"
+                    step="0.1"
+                    min="0.1"
+                    max="5.0"
+                    value={fullTimeout}
+                    onChange={(e) => {
+                      setFullTimeout(e.target.value)
+                      setFullScanError('')
+                    }}
+                    disabled={isRunningFullScan}
+                    required
+                  />
+                </div>
+                <div className="modal-form-group">
+                  <label htmlFor="diag-full-workers">Max Workers (1–20)</label>
+                  <input
+                    id="diag-full-workers"
+                    className="diag-mono-input"
+                    type="number"
+                    min="1"
+                    max="20"
+                    value={fullWorkers}
+                    onChange={(e) => {
+                      setFullWorkers(e.target.value)
+                      setFullScanError('')
+                    }}
+                    disabled={isRunningFullScan}
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="diag-submit-row">
+                <span className="diag-engine-hint">
+                  Engine: <code className="table-cell-mono">backend.engine.full_scan</code> · All modules
+                </span>
+                <button
+                  className="action-btn action-btn-primary diag-run-btn"
+                  type="submit"
+                  disabled={isRunningFullScan}
+                >
+                  {isRunningFullScan ? (
+                    <>
+                      <Loader2 size={14} className="is-spinning" />
+                      Running full scan...
+                    </>
+                  ) : (
+                    <>
+                      <Layers size={14} />
+                      Run Full Scan
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+
+            {fullScanResult && (
+              <div className="diag-results-section diag-row-enter" aria-live="polite">
+                {fullScanResult.error && (
+                  <div className="dashboard-alert dashboard-alert-error diag-inline-alert" role="alert">
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                      <AlertCircle size={15} />
+                      {fullScanResult.error}
+                    </span>
+                  </div>
+                )}
+
+                <div className="diag-kpi-strip">
+                  <div className="diag-kpi-item">
+                    <span>Completed</span>
+                    <strong className="diag-text-green">{fullScanResult.summary?.completed ?? 0}</strong>
+                  </div>
+                  <div className="diag-kpi-item">
+                    <span>Failed</span>
+                    <strong className="diag-text-red">{fullScanResult.summary?.failed ?? 0}</strong>
+                  </div>
+                  <div className="diag-kpi-item">
+                    <span>Skipped</span>
+                    <strong className="diag-text-yellow">{fullScanResult.summary?.skipped ?? 0}</strong>
+                  </div>
+                  <div className="diag-kpi-item">
+                    <span>Duration</span>
+                    <strong className="table-cell-mono">{fullScanResult.total_duration_ms ?? '—'} ms</strong>
+                  </div>
+                </div>
+
+                <div className="dashboard-table-container diag-results-table-wrap">
+                  <table className="dashboard-table diag-results-table">
+                    <thead>
+                      <tr>
+                        <th>Module</th>
+                        <th>Status</th>
+                        <th>Summary</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(() => {
+                        const modules = fullScanResult.modules || {}
+                        const rows = [
+                          {
+                            key: 'host_check',
+                            label: 'Host Checker',
+                            summary: (m) => `${m.status || (m.online ? 'Online' : 'Offline')} (${m.response_time_ms ?? 0} ms)`,
+                          },
+                          {
+                            key: 'port_scan',
+                            label: 'Port Scanner',
+                            summary: (m) => `Open ${m.summary?.open ?? 0}, Closed ${m.summary?.closed ?? 0}, Unknown ${m.summary?.unknown ?? 0}`,
+                          },
+                          {
+                            key: 'dns_lookup',
+                            label: 'DNS Lookup',
+                            summary: (m) => {
+                              const total = Object.values(m.records || {}).reduce(
+                                (sum, arr) => sum + (Array.isArray(arr) ? arr.length : 0),
+                                0
+                              )
+                              return `${total} record(s) for ${m.domain || '—'}`
+                            },
+                          },
+                          {
+                            key: 'ptr_lookup',
+                            label: 'Reverse DNS (PTR)',
+                            summary: (m) =>
+                              Array.isArray(m.hostnames) && m.hostnames.length
+                                ? m.hostnames.join(', ')
+                                : `No PTR for ${m.ip || '—'}`,
+                          },
+                          {
+                            key: 'http_check',
+                            label: 'HTTP Checker',
+                            summary: (m) => `HTTP ${m.status_code ?? '—'} (${m.response_time_ms ?? 0} ms) · ${m.final_url || m.url || ''}`,
+                          },
+                          {
+                            key: 'tls_check',
+                            label: 'TLS Checker',
+                            summary: (m) =>
+                              `${m.valid ? 'Valid' : 'Invalid'} · ${m.tls_version || '—'}${m.days_until_expiry != null ? ` · ${m.days_until_expiry}d left` : ''}`,
+                          },
+                          {
+                            key: 'host_discovery',
+                            label: 'Host Discovery',
+                            summary: (m) => `${m.summary?.discovered ?? 0}/${m.summary?.scanned_hosts ?? 0} host(s) on ${m.network || '—'}`,
+                          },
+                        ]
+
+                        return rows.map((row) => {
+                          const mod = modules[row.key]
+                          if (!mod) return null
+                          const badgeClass = mod.skipped
+                            ? 'badge-yellow'
+                            : mod.error
+                              ? 'badge-red'
+                              : 'badge-green'
+                          const statusText = mod.skipped
+                            ? 'skipped'
+                            : mod.error
+                              ? 'failed'
+                              : 'completed'
+                          const detailText = mod.skipped
+                            ? mod.reason || 'Skipped'
+                            : mod.error
+                              ? mod.error
+                              : row.summary(mod)
+
+                          return (
+                            <tr key={row.key}>
+                              <td className="table-cell-mono">{row.label}</td>
+                              <td>
+                                <span className={`badge ${badgeClass}`}>{statusText}</span>
+                              </td>
+                              <td className="diag-detail-cell" style={{ wordBreak: 'break-word' }}>
+                                {detailText}
+                              </td>
+                            </tr>
+                          )
+                        })
+                      })()}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : mode === 'port_scan' ? (
           <div role="tabpanel" className="diag-panel-body">
             <form className="modal-form" onSubmit={handleRunPortScan}>
               {portError && (

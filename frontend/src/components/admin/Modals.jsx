@@ -339,6 +339,7 @@ export function ScanDetailsModal({ isOpen, onClose, scan }) {
   const isPortScan = results?.scan_type === 'port_scan'
   const isHostCheck = results?.scan_type === 'host_check'
   const isHostDiscovery = results?.scan_type === 'host_discovery'
+  const isFullScan = results?.scan_type === 'full_scan'
 
   const handleCopyReport = async () => {
     try {
@@ -453,6 +454,31 @@ export function ScanDetailsModal({ isOpen, onClose, scan }) {
             <div className="diag-kpi-item">
               <span>Scanned hosts</span>
               <strong className="table-cell-mono">{results.summary?.scanned_hosts ?? 0}</strong>
+            </div>
+            <div className="diag-kpi-item">
+              <span>Duration</span>
+              <strong className="table-cell-mono">{results.total_duration_ms ?? '—'} ms</strong>
+            </div>
+          </div>
+        )}
+
+        {isFullScan && (
+          <div className="diag-kpi-strip" style={{ marginBottom: '14px' }}>
+            <div className="diag-kpi-item">
+              <span>Target</span>
+              <strong className="table-cell-mono">{results.target || results.raw_target || '—'}</strong>
+            </div>
+            <div className="diag-kpi-item">
+              <span>Completed</span>
+              <strong className="diag-text-green">{results.summary?.completed ?? 0}</strong>
+            </div>
+            <div className="diag-kpi-item">
+              <span>Failed</span>
+              <strong className="diag-text-red">{results.summary?.failed ?? 0}</strong>
+            </div>
+            <div className="diag-kpi-item">
+              <span>Skipped</span>
+              <strong className="diag-text-yellow">{results.summary?.skipped ?? 0}</strong>
             </div>
             <div className="diag-kpi-item">
               <span>Duration</span>
