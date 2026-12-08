@@ -6,6 +6,7 @@ import {
   Globe,
   Link,
   Lock,
+  Network,
   Loader2,
   CheckCircle2,
   AlertCircle,
@@ -18,6 +19,7 @@ import {
   parsePortsInput,
   runAssetDnsLookup,
   runAssetHostCheck,
+  runAssetHostDiscovery,
   runAssetHttpCheck,
   runAssetPortScan,
   runAssetTlsCheck,
@@ -39,6 +41,15 @@ function getPortBadgeClass(state) {
   if (state === 'open') return 'badge-green'
   if (state === 'closed') return 'badge-red'
   return 'badge-yellow'
+}
+
+function getDefaultDiscoveryNetwork(target) {
+  const cleaned = typeof target === 'string' ? target.trim() : ''
+  if (!cleaned) return ''
+  const ipv4 = /^(\d{1,3}\.){3}\d{1,3}$/
+  if (/^(\d{1,3}\.){3}\d{1,3}\/\d{1,2}$/.test(cleaned)) return cleaned
+  if (ipv4.test(cleaned)) return `${cleaned}/24`
+  return ''
 }
 
 export default function AssetDiagnosticsModal({
@@ -85,6 +96,17 @@ export default function AssetDiagnosticsModal({
   const [isCheckingTls, setIsCheckingTls] = useState(false)
   const [tlsError, setTlsError] = useState('')
   const [tlsResult, setTlsResult] = useState(initialResults?.tlsCheck || null)
+
+  // Host discovery inputs & state
+  const [discoveryNetwork, setDiscoveryNetwork] = useState(
+    getDefaultDiscoveryNetwork(asset?.target)
+  )
+  const [discoveryTimeout, setDiscoveryTimeout] = useState('2.0')
+  const [isDiscoveringHosts, setIsDiscoveringHosts] = useState(false)
+  const [discoveryError, setDiscoveryError] = useState('')
+  const [discoveryResult, setDiscoveryResult] = useState(
+    initialResults?.hostDiscovery || null
+  )
 
   if (!isOpen || !asset) return null
 
@@ -243,7 +265,48 @@ export default function AssetDiagnosticsModal({
     }
   }
 
-  const isBusy = isScanningPorts || isCheckingHost || isLookingUpDns || isCheckingHttp || isCheckingTls
+  const handleRunHostDiscovery = async (e) => {
+    e.preventDefault()
+    setDiscoveryError('')
+
+    const normalizedNetwork = discoveryNetwork.trim()
+    if (!normalizedNetwork) {
+      setDiscoveryError('Enter an IPv4 subnet in CIDR notation (e.g. 192.168.1.0/24).')
+      return
+    }
+    if (!normalizedNetwork.includes('/')) {
+      setDiscoveryError('Network must include a CIDR prefix length (e.g. 192.168.1.0/24).')
+      return
+    }
+
+    const parsedTimeout = Number(discoveryTimeout)
+    if (!Number.isFinite(parsedTimeout) || parsedTimeout < 0.1 || parsedTimeout > 5.0) {
+      setDiscoveryError('Timeout must be between 0.1 and 5.0 seconds.')
+      return
+    }
+
+    setIsDiscoveringHosts(true)
+    try {
+      const response = await runAssetHostDiscovery(asset.id, {
+        network: normalizedNetwork,
+        timeout: parsedTimeout,
+      })
+      setDiscoveryResult(response.result)
+      onScanComplete?.(asset, 'host_discovery', response.result)
+    } catch (err) {
+      setDiscoveryError(err instanceof Error ? err.message : 'Host discovery failed.')
+    } finally {
+      setIsDiscoveringHosts(false)
+    }
+  }
+
+  const isBusy =
+    isScanningPorts ||
+    isCheckingHost ||
+    isLookingUpDns ||
+    isCheckingHttp ||
+    isCheckingTls ||
+    isDiscoveringHosts
 
   return (
     <div className="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="diag-modal-title" onClick={onClose}>
@@ -311,6 +374,16 @@ export default function AssetDiagnosticsModal({
           >
             <Lock size={15} />
             <span>TLS Checker</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'host_discovery'}
+            className={`diag-mode-tab ${mode === 'host_discovery' ? 'is-active' : ''}`}
+            onClick={() => setMode('host_discovery')}
+          >
+            <Network size={15} />
+            <span>Host Discovery</span>
           </button>
         </div>
 
@@ -946,7 +1019,7 @@ export default function AssetDiagnosticsModal({
               </div>
             )}
           </div>
-        ) : (
+        ) : mode === 'tls_check' ? (
           <div role="tabpanel" className="diag-panel-body">
             <form className="modal-form" onSubmit={handleRunTlsCheck}>
               {tlsError && (
@@ -1110,6 +1183,154 @@ export default function AssetDiagnosticsModal({
                           <td className="diag-detail-cell" style={{ wordBreak: 'break-word' }}>{String(value)}</td>
                         </tr>
                       ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div role="tabpanel" className="diag-panel-body">
+            <form className="modal-form" onSubmit={handleRunHostDiscovery}>
+              {discoveryError && (
+                <div className="dashboard-alert dashboard-alert-error diag-inline-alert" role="alert">
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                    <AlertCircle size={15} />
+                    {discoveryError}
+                  </span>
+                </div>
+              )}
+
+              <div className="diag-form-row">
+                <div className="modal-form-group">
+                  <label htmlFor="diag-discovery-network">Local IPv4 Network (CIDR)</label>
+                  <input
+                    id="diag-discovery-network"
+                    className="diag-mono-input"
+                    type="text"
+                    value={discoveryNetwork}
+                    onChange={(e) => {
+                      setDiscoveryNetwork(e.target.value)
+                      setDiscoveryError('')
+                    }}
+                    placeholder="e.g. 192.168.1.0/24"
+                    disabled={isDiscoveringHosts}
+                    required
+                  />
+                </div>
+                <div className="modal-form-group">
+                  <label htmlFor="diag-discovery-timeout">ARP Timeout (0.1–5.0s)</label>
+                  <input
+                    id="diag-discovery-timeout"
+                    className="diag-mono-input"
+                    type="number"
+                    step="0.1"
+                    min="0.1"
+                    max="5.0"
+                    value={discoveryTimeout}
+                    onChange={(e) => {
+                      setDiscoveryTimeout(e.target.value)
+                      setDiscoveryError('')
+                    }}
+                    disabled={isDiscoveringHosts}
+                    required
+                  />
+                </div>
+              </div>
+
+              <span className="diag-engine-hint">
+                Private or loopback IPv4 only, prefix /22 or smaller (at most 1024 addresses).
+              </span>
+
+              <div className="diag-submit-row">
+                <span className="diag-engine-hint">
+                  Engine: <code className="table-cell-mono">backend.engine.discovery</code> · ARP
+                </span>
+                <button
+                  className="action-btn action-btn-primary diag-run-btn"
+                  type="submit"
+                  disabled={isDiscoveringHosts}
+                >
+                  {isDiscoveringHosts ? (
+                    <>
+                      <Loader2 size={14} className="is-spinning" />
+                      Discovering hosts...
+                    </>
+                  ) : (
+                    <>
+                      <Network size={14} />
+                      Run Host Discovery
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+
+            {discoveryResult && (
+              <div className="diag-results-section diag-row-enter" aria-live="polite">
+                {discoveryResult.error && (
+                  <div className="dashboard-alert dashboard-alert-error diag-inline-alert" role="alert">
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                      <AlertCircle size={15} />
+                      {discoveryResult.error}
+                    </span>
+                  </div>
+                )}
+
+                <div className="diag-kpi-strip">
+                  <div className="diag-kpi-item">
+                    <span>Network</span>
+                    <strong className="table-cell-mono">{discoveryResult.network || '—'}</strong>
+                  </div>
+                  <div className="diag-kpi-item">
+                    <span>Discovered</span>
+                    <strong className="diag-text-green">
+                      {discoveryResult.summary?.discovered ?? 0}
+                    </strong>
+                  </div>
+                  <div className="diag-kpi-item">
+                    <span>Scanned hosts</span>
+                    <strong className="table-cell-mono">
+                      {discoveryResult.summary?.scanned_hosts ?? 0}
+                    </strong>
+                  </div>
+                  <div className="diag-kpi-item">
+                    <span>Duration</span>
+                    <strong className="table-cell-mono">
+                      {discoveryResult.total_duration_ms ?? '—'} ms
+                    </strong>
+                  </div>
+                </div>
+
+                <div className="dashboard-table-container diag-results-table-wrap">
+                  <table className="dashboard-table diag-results-table">
+                    <thead>
+                      <tr>
+                        <th>IP Address</th>
+                        <th>MAC Address</th>
+                        <th>Hostname</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {Array.isArray(discoveryResult.hosts) && discoveryResult.hosts.length > 0 ? (
+                        discoveryResult.hosts.map((host, idx) => (
+                          <tr
+                            key={host.ip}
+                            className="diag-row-enter"
+                            style={{ animationDelay: `${Math.min(idx * 24, 280)}ms` }}
+                          >
+                            <td className="table-cell-mono">{host.ip}</td>
+                            <td className="table-cell-mono">{host.mac || '—'}</td>
+                            <td className="diag-detail-cell">{host.hostname || '—'}</td>
+                          </tr>
+                        ))
+                      ) : (
+                        <tr>
+                          <td className="table-cell-mono">(none)</td>
+                          <td className="table-cell-mono">—</td>
+                          <td className="diag-detail-cell">No ARP replies received</td>
+                        </tr>
+                      )}
                     </tbody>
                   </table>
                 </div>

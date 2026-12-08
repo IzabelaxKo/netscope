@@ -38,6 +38,8 @@ export default function ScanRunsTable({
         return 'badge-blue'
       case 'tls_check':
         return 'badge-green'
+      case 'host_discovery':
+        return 'badge-yellow'
       default:
         return 'badge-gray'
     }

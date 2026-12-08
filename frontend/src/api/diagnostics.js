@@ -108,3 +108,10 @@ export function runAssetTlsCheck(assetId, { port, timeout }) {
     timeout,
   })
 }
+
+export function runAssetHostDiscovery(assetId, { network, timeout }) {
+  return postDiagnostics(`/assets/${assetId}/host_discovery`, {
+    network,
+    timeout,
+  })
+}

@@ -220,6 +220,43 @@ function formatTlsCheck(lines, results) {
   }
 }
 
+function formatHostDiscovery(lines, results) {
+  if (results.error) {
+    lines.push(`Error: ${results.error}`)
+  }
+
+  const summary = results.summary || {}
+  pushSection(lines, 'Host discovery')
+  lines.push(`Network: ${results.network || '—'}`)
+  lines.push(`Discovered hosts: ${summary.discovered ?? 0}`)
+  lines.push(`Scanned hosts: ${summary.scanned_hosts ?? 0}`)
+  lines.push(`Duration: ${formatMs(results.total_duration_ms)}`)
+
+  const hosts = Array.isArray(results.hosts) ? results.hosts : []
+  pushSection(lines, 'Discovered hosts')
+  if (!hosts.length) {
+    lines.push('No ARP replies received.')
+    return
+  }
+
+  const rows = hosts.map((host) => ({
+    ip: String(host.ip ?? '—'),
+    mac: String(host.mac ?? '—'),
+    hostname: String(host.hostname ?? '—'),
+  }))
+  const ipWidth = Math.max(10, ...rows.map((row) => row.ip.length))
+  const macWidth = Math.max(11, ...rows.map((row) => row.mac.length))
+
+  lines.push(
+    `${'IP'.padEnd(ipWidth)}  ${'MAC'.padEnd(macWidth)}  HOSTNAME`
+  )
+  rows.forEach((row) => {
+    lines.push(
+      `${row.ip.padEnd(ipWidth)}  ${row.mac.padEnd(macWidth)}  ${row.hostname}`
+    )
+  })
+}
+
 function flattenValue(value, prefix, lines) {
   if (value === null || value === undefined) {
     lines.push(`${prefix}: —`)
@@ -297,6 +334,8 @@ export function formatScanResults(scan) {
     formatHttpCheck(lines, results)
   } else if (type === 'tls_check') {
     formatTlsCheck(lines, results)
+  } else if (type === 'host_discovery') {
+    formatHostDiscovery(lines, results)
   } else {
     pushSection(lines, 'Results')
     flattenValue(results, '', lines)

@@ -338,6 +338,7 @@ export function ScanDetailsModal({ isOpen, onClose, scan }) {
   const results = scan.results_json || null
   const isPortScan = results?.scan_type === 'port_scan'
   const isHostCheck = results?.scan_type === 'host_check'
+  const isHostDiscovery = results?.scan_type === 'host_discovery'
 
   const handleCopyReport = async () => {
     try {
@@ -435,6 +436,27 @@ export function ScanDetailsModal({ isOpen, onClose, scan }) {
             <div className="diag-kpi-item">
               <span>Response Time</span>
               <strong className="table-cell-mono">{results.response_time_ms} ms</strong>
+            </div>
+          </div>
+        )}
+
+        {isHostDiscovery && (
+          <div className="diag-kpi-strip" style={{ marginBottom: '14px' }}>
+            <div className="diag-kpi-item">
+              <span>Network</span>
+              <strong className="table-cell-mono">{results.network || '—'}</strong>
+            </div>
+            <div className="diag-kpi-item">
+              <span>Discovered</span>
+              <strong className="diag-text-green">{results.summary?.discovered ?? 0}</strong>
+            </div>
+            <div className="diag-kpi-item">
+              <span>Scanned hosts</span>
+              <strong className="table-cell-mono">{results.summary?.scanned_hosts ?? 0}</strong>
+            </div>
+            <div className="diag-kpi-item">
+              <span>Duration</span>
+              <strong className="table-cell-mono">{results.total_duration_ms ?? '—'} ms</strong>
             </div>
           </div>
         )}

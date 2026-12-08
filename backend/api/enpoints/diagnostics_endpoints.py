@@ -378,6 +378,72 @@ def run_asset_tls_check(current_user, asset_id: int):
     return jsonify({'scan_run': scan_run.to_json(), 'result': results_payload}), 200
 
 
+@app.route('/assets/<int:asset_id>/host_discovery', methods=['POST'])
+@token_required
+def run_asset_host_discovery(current_user, asset_id: int):
+    """Discover live hosts on a local IPv4 subnet using backend.engine.discovery."""
+    asset = db.session.get(Asset, asset_id)
+    if not asset:
+        return jsonify({'error': 'Asset not found.'}), 404
+
+    auth_error = _authorize_asset_scan(current_user, asset)
+    if auth_error:
+        return auth_error
+
+    raw_data = request.get_json(silent=True)
+    if request.data and raw_data is None:
+        return jsonify({'error': 'Request body must be valid JSON.'}), 400
+    data = raw_data if isinstance(raw_data, dict) else {}
+
+    timeout = data.get('timeout', 2.0)
+
+    try:
+        from engine.discovery import discover_hosts
+    except ImportError:
+        return (
+            jsonify(
+                {
+                    'error': (
+                        'Host discovery is unavailable because the Scapy library is not '
+                        'installed on the server.'
+                    )
+                }
+            ),
+            503,
+        )
+
+    try:
+        scan_name = _validate_scan_name(data.get('scan_name'))
+        network = data.get('network') or asset.target
+        discovery_result = discover_hosts(network, timeout=timeout)
+    except (TypeError, ValueError) as exc:
+        return jsonify({'error': str(exc)}), 400
+
+    now = datetime.datetime.now(datetime.UTC)
+    results_payload = {
+        'scan_type': 'host_discovery',
+        'scan_name': scan_name,
+        'asset_id': asset.id,
+        'asset_name': asset.name,
+        'asset_type': asset.asset_type,
+        'raw_target': asset.target,
+        **discovery_result,
+    }
+
+    scan_run = ScanRun(
+        asset_id=asset.id,
+        user_id=current_user.id,
+        status='failed' if discovery_result.get('error') else 'completed',
+        results_json=results_payload,
+        created_at=now,
+        completed_at=datetime.datetime.now(datetime.UTC),
+    )
+    db.session.add(scan_run)
+    db.session.commit()
+
+    return jsonify({'scan_run': scan_run.to_json(), 'result': results_payload}), 200
+
+
 @app.route('/scan_runs/<int:scan_id>/name', methods=['POST', 'PATCH'])
 @token_required
 def rename_scan_run(current_user, scan_id: int):

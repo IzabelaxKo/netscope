@@ -5,7 +5,7 @@ import { SCAN_CATALOG } from '../../constants/scans.js'
 
 const MENU_WIDTH = 268
 const VIEWPORT_MARGIN = 8
-const MAX_MENU_HEIGHT = 380
+const MAX_MENU_HEIGHT = 560
 
 export default function ScanMenu({ asset, needsAuth = false, onRunScan }) {
   const [isOpen, setIsOpen] = useState(false)
@@ -23,7 +23,7 @@ export default function ScanMenu({ asset, needsAuth = false, onRunScan }) {
       Math.max(VIEWPORT_MARGIN, rect.right - menuWidth),
       window.innerWidth - menuWidth - VIEWPORT_MARGIN
     )
-    const estimatedHeight = Math.min(SCAN_CATALOG.length * 58 + 72, MAX_MENU_HEIGHT)
+    const estimatedHeight = Math.min(SCAN_CATALOG.length * 70 + 80, MAX_MENU_HEIGHT)
     const spaceBelow = window.innerHeight - rect.bottom
     const openAbove = spaceBelow < estimatedHeight && rect.top > spaceBelow
 

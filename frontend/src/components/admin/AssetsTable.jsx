@@ -111,6 +111,11 @@ export default function AssetsTable({
                               {diag.portScan.summary?.open ?? 0}/{diag.portScan.summary?.total ?? 0} open
                             </span>
                           )}
+                          {diag.hostDiscovery && (
+                            <span className="asset-diag-pill is-hosts">
+                              {diag.hostDiscovery.summary?.discovered ?? 0} hosts
+                            </span>
+                          )}
                         </div>
                       )}
                     </td>

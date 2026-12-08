@@ -1,4 +1,4 @@
-import { Activity, Globe, Link, Lock, Radar } from 'lucide-react'
+import { Activity, Globe, Link, Lock, Network, Radar } from 'lucide-react'
 
 // Single source of truth for the scans offered in the UI.
 // - `requiresVerification: true` locks a scan until a private page is verified.
@@ -54,6 +54,16 @@ export const SCAN_CATALOG = [
     icon: Lock,
     tone: 'success',
     actionLabel: 'Run check',
+    requiresVerification: false,
+  },
+  {
+    id: 'host_discovery',
+    mode: 'host_discovery',
+    name: 'Host Discovery',
+    description: 'Discover live devices on a local IPv4 subnet with ARP.',
+    icon: Network,
+    tone: 'info',
+    actionLabel: 'Discover hosts',
     requiresVerification: false,
   },
 ]
