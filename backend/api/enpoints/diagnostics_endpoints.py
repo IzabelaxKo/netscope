@@ -17,13 +17,13 @@ for _engine_path in (_BACKEND_DIR, _ENGINE_DIR):
     if _engine_path not in sys.path:
         sys.path.insert(0, _engine_path)
 
+from engine.host_checker import HostChecker
 from engine.port_scanner import (
     _validate_ports,
     _validate_target,
     _validate_timeout,
     scan_ports,
 )
-from host_checker import HostChecker
 
 DEFAULT_PORT_SCAN_PORTS = [22, 80, 443, 8080]
 DEFAULT_HOST_CHECK_PORTS = [80, 443, 22, 8080]
@@ -35,7 +35,7 @@ def _validate_scan_name(raw_name) -> str | None:
     if raw_name is None:
         return None
     if not isinstance(raw_name, str):
-        raise ValueError('Scan name must be a string.')
+        raise TypeError('Scan name must be a string.')
     cleaned = raw_name.strip()
     if len(cleaned) > MAX_SCAN_NAME_LENGTH:
         raise ValueError(f'Scan name must be at most {MAX_SCAN_NAME_LENGTH} characters.')
@@ -111,7 +111,7 @@ def run_asset_port_scan(current_user, asset_id: int):
             timeout=timeout,
             max_workers=max_workers,
         )
-    except ValueError as exc:
+    except (TypeError, ValueError) as exc:
         return jsonify({'error': str(exc)}), 400
 
     now = datetime.datetime.now(datetime.UTC)
@@ -166,7 +166,7 @@ def run_asset_host_check(current_user, asset_id: int):
         normalized_target, _ = _validate_target(scannable_target)
         validated_ports = _validate_ports(ports)
         validated_timeout = _validate_timeout(timeout)
-    except ValueError as exc:
+    except (TypeError, ValueError) as exc:
         return jsonify({'error': str(exc)}), 400
 
     now = datetime.datetime.now(datetime.UTC)
@@ -223,7 +223,7 @@ def rename_scan_run(current_user, scan_id: int):
 
     try:
         cleaned_name = _validate_scan_name(raw_data.get('name'))
-    except ValueError as exc:
+    except (TypeError, ValueError) as exc:
         return jsonify({'error': str(exc)}), 400
 
     updated_results = dict(scan_run.results_json) if isinstance(scan_run.results_json, dict) else {}
