@@ -26,6 +26,7 @@ from engine.port_scanner import (
     _validate_timeout,
     scan_ports,
 )
+from engine.tls_checker import check_tls
 
 DEFAULT_PORT_SCAN_PORTS = [22, 80, 443, 8080]
 DEFAULT_HOST_CHECK_PORTS = [80, 443, 22, 8080]
@@ -303,6 +304,58 @@ def run_asset_http_check(current_user, asset_id: int):
     now = datetime.datetime.now(datetime.UTC)
     results_payload = {
         'scan_type': 'http_check',
+        'scan_name': scan_name,
+        'asset_id': asset.id,
+        'asset_name': asset.name,
+        'asset_type': asset.asset_type,
+        'raw_target': asset.target,
+        **check_result,
+    }
+
+    scan_run = ScanRun(
+        asset_id=asset.id,
+        user_id=current_user.id,
+        status='failed' if check_result.get('error') else 'completed',
+        results_json=results_payload,
+        created_at=now,
+        completed_at=datetime.datetime.now(datetime.UTC),
+    )
+    db.session.add(scan_run)
+    db.session.commit()
+
+    return jsonify({'scan_run': scan_run.to_json(), 'result': results_payload}), 200
+
+
+@app.route('/assets/<int:asset_id>/tls_check', methods=['POST'])
+@token_required
+def run_asset_tls_check(current_user, asset_id: int):
+    """Check TLS certificate for an asset using backend.engine.tls_checker."""
+    asset = db.session.get(Asset, asset_id)
+    if not asset:
+        return jsonify({'error': 'Asset not found.'}), 404
+
+    auth_error = _authorize_asset_scan(current_user, asset)
+    if auth_error:
+        return auth_error
+
+    raw_data = request.get_json(silent=True)
+    if request.data and raw_data is None:
+        return jsonify({'error': 'Request body must be valid JSON.'}), 400
+    data = raw_data if isinstance(raw_data, dict) else {}
+
+    port = data.get('port', 443)
+    timeout = data.get('timeout', 5.0)
+
+    try:
+        scan_name = _validate_scan_name(data.get('scan_name'))
+        hostname = _extract_scannable_target(asset.target)
+        check_result = check_tls(hostname, port=port, timeout=timeout)
+    except (TypeError, ValueError) as exc:
+        return jsonify({'error': str(exc)}), 400
+
+    now = datetime.datetime.now(datetime.UTC)
+    results_payload = {
+        'scan_type': 'tls_check',
         'scan_name': scan_name,
         'asset_id': asset.id,
         'asset_name': asset.name,
