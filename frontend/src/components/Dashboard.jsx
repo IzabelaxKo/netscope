@@ -742,7 +742,9 @@ export default function Dashboard({ isAdmin, currentUser }) {
           ? { portScan: result }
           : mode === 'host_check'
             ? { hostCheck: result }
-            : { dnsLookup: result }),
+            : mode === 'dns_lookup'
+              ? { dnsLookup: result }
+              : { httpCheck: result }),
       },
     }))
 
@@ -755,13 +757,18 @@ export default function Dashboard({ isAdmin, currentUser }) {
         `Host check for "${asset.name}": ${result?.online ? 'Online' : 'Offline'} (${result?.response_time_ms ?? 0} ms).`,
         result?.online ? 'success' : 'error'
       )
-    } else {
+    } else if (mode === 'dns_lookup') {
       const recordCount = Object.values(result?.records || {}).reduce(
         (sum, items) => sum + (Array.isArray(items) ? items.length : 0),
         0
       )
       showAlert(
         `DNS lookup finished for "${asset.name}": ${recordCount} record(s) found.`,
+        result?.error ? 'error' : 'success'
+      )
+    } else {
+      showAlert(
+        `HTTP check finished for "${asset.name}": ${result?.status_code ?? 'no response'} (${result?.response_time_ms ?? 0} ms).`,
         result?.error ? 'error' : 'success'
       )
     }

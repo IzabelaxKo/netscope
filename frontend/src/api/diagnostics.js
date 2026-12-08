@@ -94,3 +94,10 @@ export function runAssetDnsLookup(assetId, { timeout }) {
     timeout,
   })
 }
+
+export function runAssetHttpCheck(assetId, { url, timeout }) {
+  return postDiagnostics(`/assets/${assetId}/http_check`, {
+    url,
+    timeout,
+  })
+}

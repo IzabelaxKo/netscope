@@ -147,6 +147,41 @@ function formatDnsLookup(lines, results) {
   }
 }
 
+function formatHttpCheck(lines, results) {
+  if (results.error) {
+    lines.push(`Error: ${results.error}`)
+  }
+  pushSection(lines, 'HTTP check')
+  lines.push(`URL: ${results.url || '—'}`)
+  lines.push(`Final URL: ${results.final_url || results.url || '—'}`)
+  lines.push(`Status code: ${results.status_code ?? '—'}`)
+  lines.push(`Content type: ${results.content_type || '—'}`)
+  lines.push(`Response time: ${formatMs(results.response_time_ms)}`)
+
+  const redirects = Array.isArray(results.redirects) ? results.redirects : []
+  pushSection(lines, 'Redirects')
+  if (!redirects.length) {
+    lines.push('(none)')
+  } else {
+    redirects.forEach((redirect, index) => {
+      lines.push(
+        `${index + 1}. ${redirect.status_code ?? '—'} ${redirect.url || '—'} -> ${redirect.location || '—'}`
+      )
+    })
+  }
+
+  const headers = results.headers && typeof results.headers === 'object' ? results.headers : {}
+  const headerEntries = Object.entries(headers)
+  pushSection(lines, 'Headers')
+  if (!headerEntries.length) {
+    lines.push('(none)')
+  } else {
+    headerEntries.forEach(([key, value]) => {
+      lines.push(`${key}: ${value}`)
+    })
+  }
+}
+
 function flattenValue(value, prefix, lines) {
   if (value === null || value === undefined) {
     lines.push(`${prefix}: —`)
@@ -220,6 +255,8 @@ export function formatScanResults(scan) {
     formatHostCheck(lines, results)
   } else if (type === 'dns_lookup') {
     formatDnsLookup(lines, results)
+  } else if (type === 'http_check') {
+    formatHttpCheck(lines, results)
   } else {
     pushSection(lines, 'Results')
     flattenValue(results, '', lines)

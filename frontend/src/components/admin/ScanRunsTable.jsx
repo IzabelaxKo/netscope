@@ -32,6 +32,10 @@ export default function ScanRunsTable({
         return 'badge-blue'
       case 'host_check':
         return 'badge-green'
+      case 'dns_lookup':
+        return 'badge-yellow'
+      case 'http_check':
+        return 'badge-blue'
       default:
         return 'badge-gray'
     }

@@ -4,6 +4,7 @@ import {
   Radar,
   Activity,
   Globe,
+  Link,
   Loader2,
   CheckCircle2,
   AlertCircle,
@@ -16,6 +17,7 @@ import {
   parsePortsInput,
   runAssetDnsLookup,
   runAssetHostCheck,
+  runAssetHttpCheck,
   runAssetPortScan,
 } from '../../api/diagnostics.js'
 
@@ -67,6 +69,13 @@ export default function AssetDiagnosticsModal({
   const [isLookingUpDns, setIsLookingUpDns] = useState(false)
   const [dnsError, setDnsError] = useState('')
   const [dnsResult, setDnsResult] = useState(initialResults?.dnsLookup || null)
+
+  // HTTP check inputs & state
+  const [httpUrl, setHttpUrl] = useState(asset?.target || '')
+  const [httpTimeout, setHttpTimeout] = useState('5.0')
+  const [isCheckingHttp, setIsCheckingHttp] = useState(false)
+  const [httpError, setHttpError] = useState('')
+  const [httpResult, setHttpResult] = useState(initialResults?.httpCheck || null)
 
   if (!isOpen || !asset) return null
 
@@ -163,7 +172,38 @@ export default function AssetDiagnosticsModal({
     }
   }
 
-  const isBusy = isScanningPorts || isCheckingHost || isLookingUpDns
+  const handleRunHttpCheck = async (e) => {
+    e.preventDefault()
+    setHttpError('')
+
+    const normalizedUrl = httpUrl.trim()
+    if (!normalizedUrl) {
+      setHttpError('Enter a URL or hostname to check.')
+      return
+    }
+
+    const parsedTimeout = Number(httpTimeout)
+    if (!Number.isFinite(parsedTimeout) || parsedTimeout < 0.1 || parsedTimeout > 5.0) {
+      setHttpError('Timeout must be between 0.1 and 5.0 seconds.')
+      return
+    }
+
+    setIsCheckingHttp(true)
+    try {
+      const response = await runAssetHttpCheck(asset.id, {
+        url: normalizedUrl,
+        timeout: parsedTimeout,
+      })
+      setHttpResult(response.result)
+      onScanComplete?.(asset, 'http_check', response.result)
+    } catch (err) {
+      setHttpError(err instanceof Error ? err.message : 'HTTP check failed.')
+    } finally {
+      setIsCheckingHttp(false)
+    }
+  }
+
+  const isBusy = isScanningPorts || isCheckingHost || isLookingUpDns || isCheckingHttp
 
   return (
     <div className="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="diag-modal-title" onClick={onClose}>
@@ -211,6 +251,16 @@ export default function AssetDiagnosticsModal({
           >
             <Globe size={15} />
             <span>DNS Lookup</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'http_check'}
+            className={`diag-mode-tab ${mode === 'http_check' ? 'is-active' : ''}`}
+            onClick={() => setMode('http_check')}
+          >
+            <Link size={15} />
+            <span>HTTP Checker</span>
           </button>
         </div>
 
@@ -533,7 +583,7 @@ export default function AssetDiagnosticsModal({
               </div>
             )}
           </div>
-        ) : (
+        ) : mode === 'dns_lookup' ? (
           <div role="tabpanel" className="diag-panel-body">
             <form className="modal-form" onSubmit={handleRunDnsLookup}>
               {dnsError && (
@@ -676,6 +726,170 @@ export default function AssetDiagnosticsModal({
                           </tr>
                         ))
                       })()}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div role="tabpanel" className="diag-panel-body">
+            <form className="modal-form" onSubmit={handleRunHttpCheck}>
+              {httpError && (
+                <div className="dashboard-alert dashboard-alert-error diag-inline-alert" role="alert">
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                    <AlertCircle size={15} />
+                    {httpError}
+                  </span>
+                </div>
+              )}
+
+              <div className="modal-form-group">
+                <label htmlFor="diag-http-url">URL (http/https or hostname)</label>
+                <input
+                  id="diag-http-url"
+                  className="diag-mono-input"
+                  type="text"
+                  value={httpUrl}
+                  onChange={(e) => {
+                    setHttpUrl(e.target.value)
+                    setHttpError('')
+                  }}
+                  placeholder="e.g. https://example.com"
+                  disabled={isCheckingHttp}
+                  required
+                />
+              </div>
+
+              <div className="modal-form-group">
+                <label htmlFor="diag-http-timeout">Request Timeout (0.1–5.0s)</label>
+                <input
+                  id="diag-http-timeout"
+                  className="diag-mono-input"
+                  type="number"
+                  step="0.1"
+                  min="0.1"
+                  max="5.0"
+                  value={httpTimeout}
+                  onChange={(e) => {
+                    setHttpTimeout(e.target.value)
+                    setHttpError('')
+                  }}
+                  disabled={isCheckingHttp}
+                  required
+                />
+              </div>
+
+              <div className="diag-submit-row">
+                <span className="diag-engine-hint">
+                  Engine: <code className="table-cell-mono">backend.engine.http_checker</code>
+                </span>
+                <button
+                  className="action-btn action-btn-primary diag-run-btn"
+                  type="submit"
+                  disabled={isCheckingHttp}
+                >
+                  {isCheckingHttp ? (
+                    <>
+                      <Loader2 size={14} className="is-spinning" />
+                      Checking HTTP...
+                    </>
+                  ) : (
+                    <>
+                      <Link size={14} />
+                      Run HTTP Check
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+
+            {httpResult && (
+              <div className="diag-results-section diag-row-enter" aria-live="polite">
+                {httpResult.error && (
+                  <div className="dashboard-alert dashboard-alert-error diag-inline-alert" role="alert">
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                      <AlertCircle size={15} />
+                      {httpResult.error}
+                    </span>
+                  </div>
+                )}
+
+                <div className="diag-kpi-strip">
+                  <div className="diag-kpi-item">
+                    <span>Status</span>
+                    <strong className="table-cell-mono">{httpResult.status_code ?? '—'}</strong>
+                  </div>
+                  <div className="diag-kpi-item">
+                    <span>Response time</span>
+                    <strong className="table-cell-mono">{httpResult.response_time_ms ?? '—'} ms</strong>
+                  </div>
+                  <div className="diag-kpi-item">
+                    <span>Redirects</span>
+                    <strong className="table-cell-mono">{(httpResult.redirects || []).length}</strong>
+                  </div>
+                  <div className="diag-kpi-item">
+                    <span>Content type</span>
+                    <strong className="table-cell-mono" style={{ fontSize: '0.8rem' }}>{httpResult.content_type || '—'}</strong>
+                  </div>
+                </div>
+
+                <div className="diag-host-card is-online">
+                  <div className="diag-host-status-row">
+                    <div className="diag-host-status-left">
+                      <span className="diag-host-icon is-online">
+                        <Link size={18} />
+                      </span>
+                      <div>
+                        <div className="diag-host-badge-line">
+                          <span className="diag-beacon-dot diag-beacon-online" />
+                          <strong>{httpResult.status_code ? `HTTP ${httpResult.status_code}` : 'No HTTP response'}</strong>
+                        </div>
+                        <span className="table-cell-mono" style={{ fontSize: '0.8rem', wordBreak: 'break-word' }}>
+                          {httpResult.final_url || httpResult.url}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="diag-host-metrics">
+                    <div>
+                      <span>Requested URL</span>
+                      <strong className="table-cell-mono" style={{ wordBreak: 'break-word' }}>{httpResult.url || '—'}</strong>
+                    </div>
+                    <div>
+                      <span>Final URL</span>
+                      <strong className="table-cell-mono" style={{ wordBreak: 'break-word' }}>{httpResult.final_url || '—'}</strong>
+                    </div>
+                    <div>
+                      <span>Error</span>
+                      <strong className="table-cell-mono" style={{ wordBreak: 'break-word' }}>{httpResult.error || 'None'}</strong>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="dashboard-table-container diag-results-table-wrap">
+                  <table className="dashboard-table diag-results-table">
+                    <thead>
+                      <tr>
+                        <th>Header</th>
+                        <th>Value</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {Object.entries(httpResult.headers || {}).length === 0 ? (
+                        <tr>
+                          <td className="table-cell-mono">(none)</td>
+                          <td className="diag-detail-cell">No headers captured</td>
+                        </tr>
+                      ) : (
+                        Object.entries(httpResult.headers || {}).map(([key, value]) => (
+                          <tr key={key}>
+                            <td className="table-cell-mono">{key}</td>
+                            <td className="diag-detail-cell" style={{ wordBreak: 'break-word' }}>{String(value)}</td>
+                          </tr>
+                        ))
+                      )}
                     </tbody>
                   </table>
                 </div>

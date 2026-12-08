@@ -1,4 +1,4 @@
-import { Activity, Globe, Radar } from 'lucide-react'
+import { Activity, Globe, Link, Radar } from 'lucide-react'
 
 // Single source of truth for the scans offered in the UI.
 // - `requiresVerification: true` locks a scan until a private page is verified.
@@ -34,6 +34,16 @@ export const SCAN_CATALOG = [
     icon: Globe,
     tone: 'info',
     actionLabel: 'Run lookup',
+    requiresVerification: false,
+  },
+  {
+    id: 'http_check',
+    mode: 'http_check',
+    name: 'HTTP Checker',
+    description: 'Check HTTP/HTTPS status, response time, headers and redirects.',
+    icon: Link,
+    tone: 'warning',
+    actionLabel: 'Run check',
     requiresVerification: false,
   },
 ]
