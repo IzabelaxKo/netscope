@@ -19,6 +19,7 @@ for _engine_path in (_BACKEND_DIR, _ENGINE_DIR):
 
 from engine.dns_lookup import lookup_dns
 from engine.host_checker import HostChecker
+from engine.http_checker import check_http
 from engine.port_scanner import (
     _validate_ports,
     _validate_target,
@@ -56,6 +57,21 @@ def _extract_scannable_target(raw_target: str) -> str:
         return parsed.hostname
 
     return cleaned
+
+
+def _build_http_url(raw_target: str) -> str:
+    """Build a fully-qualified HTTP(S) URL from an asset target."""
+    if not isinstance(raw_target, str) or not raw_target.strip():
+        raise ValueError('Asset target is empty or invalid.')
+
+    cleaned = raw_target.strip()
+    if '://' in cleaned:
+        parsed = urlparse(cleaned)
+        if parsed.scheme.lower() not in ('http', 'https') or not parsed.hostname:
+            raise ValueError(f'Unsupported target URL: {raw_target!r}')
+        return cleaned
+
+    return f'https://{cleaned}/'
 
 
 def _authorize_asset_scan(current_user, asset: Asset):
@@ -248,6 +264,57 @@ def run_asset_dns_lookup(current_user, asset_id: int):
         asset_id=asset.id,
         user_id=current_user.id,
         status='failed' if lookup_result.get('error') else 'completed',
+        results_json=results_payload,
+        created_at=now,
+        completed_at=datetime.datetime.now(datetime.UTC),
+    )
+    db.session.add(scan_run)
+    db.session.commit()
+
+    return jsonify({'scan_run': scan_run.to_json(), 'result': results_payload}), 200
+
+
+@app.route('/assets/<int:asset_id>/http_check', methods=['POST'])
+@token_required
+def run_asset_http_check(current_user, asset_id: int):
+    """Check an HTTP/HTTPS endpoint for an asset using backend.engine.http_checker."""
+    asset = db.session.get(Asset, asset_id)
+    if not asset:
+        return jsonify({'error': 'Asset not found.'}), 404
+
+    auth_error = _authorize_asset_scan(current_user, asset)
+    if auth_error:
+        return auth_error
+
+    raw_data = request.get_json(silent=True)
+    if request.data and raw_data is None:
+        return jsonify({'error': 'Request body must be valid JSON.'}), 400
+    data = raw_data if isinstance(raw_data, dict) else {}
+
+    timeout = data.get('timeout', 5.0)
+
+    try:
+        scan_name = _validate_scan_name(data.get('scan_name'))
+        target_url = _build_http_url(data.get('url') or asset.target)
+        check_result = check_http(target_url, timeout=timeout)
+    except (TypeError, ValueError) as exc:
+        return jsonify({'error': str(exc)}), 400
+
+    now = datetime.datetime.now(datetime.UTC)
+    results_payload = {
+        'scan_type': 'http_check',
+        'scan_name': scan_name,
+        'asset_id': asset.id,
+        'asset_name': asset.name,
+        'asset_type': asset.asset_type,
+        'raw_target': asset.target,
+        **check_result,
+    }
+
+    scan_run = ScanRun(
+        asset_id=asset.id,
+        user_id=current_user.id,
+        status='failed' if check_result.get('error') else 'completed',
         results_json=results_payload,
         created_at=now,
         completed_at=datetime.datetime.now(datetime.UTC),
