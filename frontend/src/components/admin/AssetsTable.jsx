@@ -8,6 +8,7 @@ import {
   ShieldCheck,
 } from 'lucide-react'
 import ScanMenu from './ScanMenu.jsx'
+import ResponsiveTableRegion from './ResponsiveTableRegion.jsx'
 
 export default function AssetsTable({
   assets = [],
@@ -60,142 +61,140 @@ export default function AssetsTable({
         </button>
       </div>
 
-      <div className="dashboard-table-container">
-        <table className="dashboard-table">
-          <thead>
+      <ResponsiveTableRegion label="Assets table" tableClassName="dashboard-table-assets">
+        <thead>
+          <tr>
+            <th style={{ width: '60px' }}>ID</th>
+            <th>Asset Name</th>
+            <th>Target</th>
+            <th>Type</th>
+            {isAdmin ? <th>Owner</th> : <th>Authorization</th>}
+            <th style={{ textAlign: 'right', width: '280px' }}>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {filteredAssets.length === 0 ? (
             <tr>
-              <th style={{ width: '60px' }}>ID</th>
-              <th>Asset Name</th>
-              <th>Target</th>
-              <th>Type</th>
-              {isAdmin ? <th>Owner</th> : <th>Authorization</th>}
-              <th style={{ textAlign: 'right', width: '280px' }}>Actions</th>
+              <td colSpan={6} className="dashboard-empty-state">
+                {assets.length === 0 ? 'No assets added yet.' : 'No assets matching search.'}
+              </td>
             </tr>
-          </thead>
-          <tbody>
-            {filteredAssets.length === 0 ? (
-              <tr>
-                <td colSpan={6} className="dashboard-empty-state">
-                  {assets.length === 0 ? 'No assets added yet.' : 'No assets matching search.'}
-                </td>
-              </tr>
-            ) : (
-              filteredAssets.map((asset) => {
-                const isPrivate = asset.asset_type === 'private_page'
-                const authInfo = !isAdmin ? getAssetAuthStatus(asset.id) : null
-                const diag = assetDiagnostics[asset.id]
-                const needsAuthPrompt = !isAdmin && isPrivate && authInfo?.status !== 'accepted'
+          ) : (
+            filteredAssets.map((asset) => {
+              const isPrivate = asset.asset_type === 'private_page'
+              const authInfo = !isAdmin ? getAssetAuthStatus(asset.id) : null
+              const diag = assetDiagnostics[asset.id]
+              const needsAuthPrompt = !isAdmin && isPrivate && authInfo?.status !== 'accepted'
 
-                return (
-                  <tr key={asset.id}>
-                    <td className="table-cell-mono">#{asset.id}</td>
-                    <td style={{ fontWeight: 600 }}>
-                      <div>
-                        {asset.name}
-                        {isPrivate && (
-                          <span style={{ marginLeft: '6px', fontSize: '0.72rem', color: 'var(--yellow)' }}>
-                            [Private]
+              return (
+                <tr key={asset.id}>
+                  <td className="table-cell-mono">#{asset.id}</td>
+                  <td style={{ fontWeight: 600 }}>
+                    <div>
+                      {asset.name}
+                      {isPrivate && (
+                        <span style={{ marginLeft: '6px', fontSize: '0.72rem', color: 'var(--yellow)' }}>
+                          [Private]
+                        </span>
+                      )}
+                    </div>
+                    {diag && (
+                      <div className="asset-diag-inline">
+                        {diag.hostCheck && (
+                          <span className={`asset-diag-pill ${diag.hostCheck.online ? 'is-online' : 'is-offline'}`}>
+                            <span className={`diag-beacon-dot ${diag.hostCheck.online ? 'diag-beacon-online' : 'diag-beacon-offline'}`} />
+                            {diag.hostCheck.online ? 'Online' : 'Offline'} · {diag.hostCheck.response_time_ms}ms
+                          </span>
+                        )}
+                        {diag.portScan && (
+                          <span className="asset-diag-pill is-ports">
+                            {diag.portScan.summary?.open ?? 0}/{diag.portScan.summary?.total ?? 0} open
+                          </span>
+                        )}
+                        {diag.hostDiscovery && (
+                          <span className="asset-diag-pill is-hosts">
+                            {diag.hostDiscovery.summary?.discovered ?? 0} hosts
                           </span>
                         )}
                       </div>
-                      {diag && (
-                        <div className="asset-diag-inline">
-                          {diag.hostCheck && (
-                            <span className={`asset-diag-pill ${diag.hostCheck.online ? 'is-online' : 'is-offline'}`}>
-                              <span className={`diag-beacon-dot ${diag.hostCheck.online ? 'diag-beacon-online' : 'diag-beacon-offline'}`} />
-                              {diag.hostCheck.online ? 'Online' : 'Offline'} · {diag.hostCheck.response_time_ms}ms
-                            </span>
-                          )}
-                          {diag.portScan && (
-                            <span className="asset-diag-pill is-ports">
-                              {diag.portScan.summary?.open ?? 0}/{diag.portScan.summary?.total ?? 0} open
-                            </span>
-                          )}
-                          {diag.hostDiscovery && (
-                            <span className="asset-diag-pill is-hosts">
-                              {diag.hostDiscovery.summary?.discovered ?? 0} hosts
-                            </span>
-                          )}
-                        </div>
+                    )}
+                  </td>
+                  <td className="table-cell-mono">{asset.target}</td>
+                  <td>
+                    <span className={`badge ${isPrivate ? 'badge-yellow' : 'badge-blue'}`}>
+                      {asset.asset_type}
+                    </span>
+                  </td>
+                  {isAdmin ? (
+                    <td style={{ color: 'var(--text-secondary)', fontSize: '0.8rem' }}>
+                      {getUserEmail(asset.user_id)}
+                    </td>
+                  ) : (
+                    <td>
+                      {isPrivate ? (
+                        authInfo.status === 'accepted' ? (
+                          <span className="badge badge-green" style={{ display: 'inline-flex', gap: '4px' }}>
+                            <ShieldCheck size={12} /> {authInfo.label}
+                          </span>
+                        ) : authInfo.status === 'pending' ? (
+                          <span className="badge badge-yellow" style={{ display: 'inline-flex', gap: '4px' }}>
+                            <ShieldAlert size={12} /> {authInfo.label}
+                          </span>
+                        ) : (
+                          <span className="badge badge-red" style={{ display: 'inline-flex', gap: '4px' }}>
+                            <ShieldAlert size={12} /> Needs Authorization
+                          </span>
+                        )
+                      ) : (
+                        <span className="badge badge-gray">Standard Access</span>
                       )}
                     </td>
-                    <td className="table-cell-mono">{asset.target}</td>
-                    <td>
-                      <span className={`badge ${isPrivate ? 'badge-yellow' : 'badge-blue'}`}>
-                        {asset.asset_type}
-                      </span>
-                    </td>
-                    {isAdmin ? (
-                      <td style={{ color: 'var(--text-secondary)', fontSize: '0.8rem' }}>
-                        {getUserEmail(asset.user_id)}
-                      </td>
-                    ) : (
-                      <td>
-                        {isPrivate ? (
-                          authInfo.status === 'accepted' ? (
-                            <span className="badge badge-green" style={{ display: 'inline-flex', gap: '4px' }}>
-                              <ShieldCheck size={12} /> {authInfo.label}
-                            </span>
-                          ) : authInfo.status === 'pending' ? (
-                            <span className="badge badge-yellow" style={{ display: 'inline-flex', gap: '4px' }}>
-                              <ShieldAlert size={12} /> {authInfo.label}
-                            </span>
-                          ) : (
-                            <span className="badge badge-red" style={{ display: 'inline-flex', gap: '4px' }}>
-                              <ShieldAlert size={12} /> Needs Authorization
-                            </span>
-                          )
-                        ) : (
-                          <span className="badge badge-gray">Standard Access</span>
-                        )}
-                      </td>
-                    )}
-                    <td>
-                      <div className="table-cell-actions" style={{ justifyContent: 'flex-end' }}>
-                        {onRunScan && (
-                          <ScanMenu
-                            asset={asset}
-                            needsAuth={needsAuthPrompt}
-                            onRunScan={onRunScan}
-                          />
-                        )}
-                        {!isAdmin && isPrivate && authInfo?.status !== 'accepted' && onRequestAuth && (
-                          <button
-                            className="action-btn action-btn-warning"
-                            type="button"
-                            onClick={() => onRequestAuth(asset)}
-                            title="Request administrator authorization"
-                          >
-                            <ShieldCheck size={12} /> Request Auth
-                          </button>
-                        )}
+                  )}
+                  <td>
+                    <div className="table-cell-actions" style={{ justifyContent: 'flex-end' }}>
+                      {onRunScan && (
+                        <ScanMenu
+                          asset={asset}
+                          needsAuth={needsAuthPrompt}
+                          onRunScan={onRunScan}
+                        />
+                      )}
+                      {!isAdmin && isPrivate && authInfo?.status !== 'accepted' && onRequestAuth && (
                         <button
-                          className="action-btn action-btn-outline"
+                          className="action-btn action-btn-warning"
                           type="button"
-                          onClick={() => onEdit(asset)}
-                          title="Edit asset"
-                          aria-label={`Edit ${asset.name}`}
+                          onClick={() => onRequestAuth(asset)}
+                          title="Request administrator authorization"
                         >
-                          <Edit2 size={13} />
+                          <ShieldCheck size={12} /> Request Auth
                         </button>
-                        <button
-                          className="action-btn action-btn-danger"
-                          type="button"
-                          onClick={() => onDelete(asset)}
-                          title="Delete asset"
-                          aria-label={`Delete ${asset.name}`}
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                )
-              })
-            )}
-          </tbody>
-        </table>
-      </div>
+                      )}
+                      <button
+                        className="action-btn action-btn-outline"
+                        type="button"
+                        onClick={() => onEdit(asset)}
+                        title="Edit asset"
+                        aria-label={`Edit ${asset.name}`}
+                      >
+                        <Edit2 size={13} />
+                      </button>
+                      <button
+                        className="action-btn action-btn-danger"
+                        type="button"
+                        onClick={() => onDelete(asset)}
+                        title="Delete asset"
+                        aria-label={`Delete ${asset.name}`}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              )
+            })
+          )}
+        </tbody>
+      </ResponsiveTableRegion>
     </div>
   )
 }

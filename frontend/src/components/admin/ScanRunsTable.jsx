@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Search, Activity, FileText, Play } from 'lucide-react'
 import { getScanType, getScanTypeLabel } from '../../utils/scanReport.js'
+import ResponsiveTableRegion from './ResponsiveTableRegion.jsx'
 
 export default function ScanRunsTable({
   scanRuns = [],
@@ -86,74 +87,72 @@ export default function ScanRunsTable({
         </div>
       </div>
 
-      <div className="dashboard-table-container">
-        <table className="dashboard-table">
-          <thead>
+      <ResponsiveTableRegion label="Scan activity table" tableClassName="dashboard-table-scans">
+        <thead>
+          <tr>
+            <th style={{ width: '60px' }}>ID</th>
+            <th>Target Asset</th>
+            <th>Scan Type</th>
+            {isAdmin && <th>Initiated By</th>}
+            <th>Status</th>
+            <th>Started</th>
+            <th>Completed</th>
+            <th style={{ textAlign: 'right', width: '120px' }}>Results</th>
+          </tr>
+        </thead>
+        <tbody>
+          {filteredScans.length === 0 ? (
             <tr>
-              <th style={{ width: '60px' }}>ID</th>
-              <th>Target Asset</th>
-              <th>Scan Type</th>
-              {isAdmin && <th>Initiated By</th>}
-              <th>Status</th>
-              <th>Started</th>
-              <th>Completed</th>
-              <th style={{ textAlign: 'right', width: '120px' }}>Results</th>
+              <td colSpan={isAdmin ? 8 : 7} className="dashboard-empty-state">
+                {scanRuns.length === 0
+                  ? !isAdmin
+                    ? 'No scan runs initiated yet. Select an asset to run a security scan.'
+                    : 'No scan activity recorded yet.'
+                  : 'No scans matching search.'}
+              </td>
             </tr>
-          </thead>
-          <tbody>
-            {filteredScans.length === 0 ? (
-              <tr>
-                <td colSpan={isAdmin ? 8 : 7} className="dashboard-empty-state">
-                  {scanRuns.length === 0
-                    ? !isAdmin
-                      ? 'No scan runs initiated yet. Select an asset to run a security scan.'
-                      : 'No scan activity recorded yet.'
-                    : 'No scans matching search.'}
+          ) : (
+            filteredScans.map((scan) => (
+              <tr key={scan.id}>
+                <td className="table-cell-mono">#{scan.id}</td>
+                <td style={{ fontWeight: 500 }}>{getAssetName(scan.asset_id)}</td>
+                <td>
+                  <span
+                    className={`badge ${getScanTypeBadge(scan)}`}
+                    title={scan.results_json?.scan_name || undefined}
+                  >
+                    {getScanTypeLabel(scan)}
+                  </span>
+                </td>
+                {isAdmin && <td className="table-cell-mono">User #{scan.user_id}</td>}
+                <td>
+                  <span className={`badge ${getStatusBadge(scan.status)}`}>
+                    {scan.status}
+                  </span>
+                </td>
+                <td style={{ color: 'var(--text-secondary)', fontSize: '0.8rem' }}>
+                  {scan.created_at || 'N/A'}
+                </td>
+                <td style={{ color: 'var(--text-secondary)', fontSize: '0.8rem' }}>
+                  {scan.completed_at || 'Pending'}
+                </td>
+                <td>
+                  <div className="table-cell-actions" style={{ justifyContent: 'flex-end' }}>
+                    <button
+                      className="action-btn action-btn-outline"
+                      type="button"
+                      onClick={() => onViewDetails(scan)}
+                      title="View plain-text scan report"
+                    >
+                      <FileText size={13} /> View
+                    </button>
+                  </div>
                 </td>
               </tr>
-            ) : (
-              filteredScans.map((scan) => (
-                <tr key={scan.id}>
-                  <td className="table-cell-mono">#{scan.id}</td>
-                  <td style={{ fontWeight: 500 }}>{getAssetName(scan.asset_id)}</td>
-                  <td>
-                    <span
-                      className={`badge ${getScanTypeBadge(scan)}`}
-                      title={scan.results_json?.scan_name || undefined}
-                    >
-                      {getScanTypeLabel(scan)}
-                    </span>
-                  </td>
-                  {isAdmin && <td className="table-cell-mono">User #{scan.user_id}</td>}
-                  <td>
-                    <span className={`badge ${getStatusBadge(scan.status)}`}>
-                      {scan.status}
-                    </span>
-                  </td>
-                  <td style={{ color: 'var(--text-secondary)', fontSize: '0.8rem' }}>
-                    {scan.created_at || 'N/A'}
-                  </td>
-                  <td style={{ color: 'var(--text-secondary)', fontSize: '0.8rem' }}>
-                    {scan.completed_at || 'Pending'}
-                  </td>
-                  <td>
-                    <div className="table-cell-actions" style={{ justifyContent: 'flex-end' }}>
-                      <button
-                        className="action-btn action-btn-outline"
-                        type="button"
-                        onClick={() => onViewDetails(scan)}
-                        title="View plain-text scan report"
-                      >
-                        <FileText size={13} /> View
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
+            ))
+          )}
+        </tbody>
+      </ResponsiveTableRegion>
     </div>
   )
 }

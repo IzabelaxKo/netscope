@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Check, X, Search, Plus, Trash2 } from 'lucide-react'
+import ResponsiveTableRegion from './ResponsiveTableRegion.jsx'
 
 export default function AuthRequestsTable({
   requests = [],
@@ -51,101 +52,99 @@ export default function AuthRequestsTable({
         </div>
       </div>
 
-      <div className="dashboard-table-container">
-        <table className="dashboard-table">
-          <thead>
+      <ResponsiveTableRegion label="Authorization requests table" tableClassName="dashboard-table-requests">
+        <thead>
+          <tr>
+            <th style={{ width: '60px' }}>ID</th>
+            <th>Target Asset</th>
+            <th>Status</th>
+            <th>Expires At</th>
+            <th style={{ textAlign: 'right', width: '150px' }}>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {filteredRequests.length === 0 ? (
             <tr>
-              <th style={{ width: '60px' }}>ID</th>
-              <th>Target Asset</th>
-              <th>Status</th>
-              <th>Expires At</th>
-              <th style={{ textAlign: 'right', width: '150px' }}>Actions</th>
+              <td colSpan={5} className="dashboard-empty-state">
+                {requests.length === 0
+                  ? !isAdmin
+                    ? 'No authorization requests submitted. Create one for an administrator to review.'
+                    : 'No authorization requests found.'
+                  : 'No requests matching search.'}
+              </td>
             </tr>
-          </thead>
-          <tbody>
-            {filteredRequests.length === 0 ? (
-              <tr>
-                <td colSpan={5} className="dashboard-empty-state">
-                  {requests.length === 0
-                    ? !isAdmin
-                      ? 'No authorization requests submitted. Create one for an administrator to review.'
-                      : 'No authorization requests found.'
-                    : 'No requests matching search.'}
+          ) : (
+            filteredRequests.map((req) => (
+              <tr key={req.id}>
+                <td className="table-cell-mono">#{req.id}</td>
+                <td>
+                  <div style={{ fontWeight: 500 }}>{getAssetName(req.asset_id)}</div>
+                  <small className="table-cell-mono" style={{ color: 'var(--text-muted)' }}>
+                    Current: {getAssetTarget(req.asset_id)}
+                  </small>
+                  <small className="table-cell-mono" style={{ display: 'block', color: 'var(--text-muted)' }}>
+                    Requested: {req.authorized_target || 'Legacy request; approval binds the current target'}
+                  </small>
                 </td>
-              </tr>
-            ) : (
-              filteredRequests.map((req) => (
-                <tr key={req.id}>
-                  <td className="table-cell-mono">#{req.id}</td>
-                  <td>
-                    <div style={{ fontWeight: 500 }}>{getAssetName(req.asset_id)}</div>
-                    <small className="table-cell-mono" style={{ color: 'var(--text-muted)' }}>
-                      Current: {getAssetTarget(req.asset_id)}
-                    </small>
-                    <small className="table-cell-mono" style={{ display: 'block', color: 'var(--text-muted)' }}>
-                      Requested: {req.authorized_target || 'Legacy request; approval binds the current target'}
-                    </small>
-                  </td>
-                  <td>
-                    <span className={`badge ${req.status === 'accepted' ? 'badge-green' : 'badge-yellow'}`}>
-                      {req.status === 'accepted' ? 'Authorized' : 'Pending Admin Review'}
-                    </span>
-                  </td>
-                  <td style={{ color: 'var(--text-secondary)', fontSize: '0.8rem' }}>
-                    {req.expires_at || 'Never'}
-                  </td>
-                  <td>
-                    <div className="table-cell-actions" style={{ justifyContent: 'flex-end' }}>
-                      {isAdmin ? (
-                        req.status === 'pending' ? (
-                          <>
-                            <button
-                              className="action-btn action-btn-success"
-                              type="button"
-                              onClick={() => onAccept(req)}
-                              title="Accept Authorization Request"
-                            >
-                              <Check size={14} /> Accept
-                            </button>
-                            <button
-                              className="action-btn action-btn-danger"
-                              type="button"
-                              onClick={() => onReject(req)}
-                              title="Reject & Delete Authorization Request"
-                            >
-                              <X size={14} /> Reject
-                            </button>
-                          </>
-                        ) : (
-                          <span style={{ color: 'var(--green)', fontSize: '0.78rem', fontWeight: 600 }}>
-                            Accepted
-                          </span>
-                        )
-                      ) : (
-                        // User actions
-                        req.status === 'pending' ? (
+                <td>
+                  <span className={`badge ${req.status === 'accepted' ? 'badge-green' : 'badge-yellow'}`}>
+                    {req.status === 'accepted' ? 'Authorized' : 'Pending Admin Review'}
+                  </span>
+                </td>
+                <td style={{ color: 'var(--text-secondary)', fontSize: '0.8rem' }}>
+                  {req.expires_at || 'Never'}
+                </td>
+                <td>
+                  <div className="table-cell-actions" style={{ justifyContent: 'flex-end' }}>
+                    {isAdmin ? (
+                      req.status === 'pending' ? (
+                        <>
+                          <button
+                            className="action-btn action-btn-success"
+                            type="button"
+                            onClick={() => onAccept(req)}
+                            title="Accept Authorization Request"
+                          >
+                            <Check size={14} /> Accept
+                          </button>
                           <button
                             className="action-btn action-btn-danger"
                             type="button"
-                            onClick={() => onDelete && onDelete(req)}
-                            title="Cancel and remove request"
+                            onClick={() => onReject(req)}
+                            title="Reject & Delete Authorization Request"
                           >
-                            <Trash2 size={13} /> Cancel
+                            <X size={14} /> Reject
                           </button>
-                        ) : (
-                          <span style={{ color: 'var(--green)', fontSize: '0.78rem', fontWeight: 600 }}>
-                            Approved
-                          </span>
-                        )
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
+                        </>
+                      ) : (
+                        <span style={{ color: 'var(--green)', fontSize: '0.78rem', fontWeight: 600 }}>
+                          Accepted
+                        </span>
+                      )
+                    ) : (
+                      // User actions
+                      req.status === 'pending' ? (
+                        <button
+                          className="action-btn action-btn-danger"
+                          type="button"
+                          onClick={() => onDelete && onDelete(req)}
+                          title="Cancel and remove request"
+                        >
+                          <Trash2 size={13} /> Cancel
+                        </button>
+                      ) : (
+                        <span style={{ color: 'var(--green)', fontSize: '0.78rem', fontWeight: 600 }}>
+                          Approved
+                        </span>
+                      )
+                    )}
+                  </div>
+                </td>
+              </tr>
+            ))
+          )}
+        </tbody>
+      </ResponsiveTableRegion>
     </div>
   )
 }

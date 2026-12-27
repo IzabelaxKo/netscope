@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import {
   X,
   Radar,
@@ -30,6 +30,7 @@ import {
   runAssetTlsCheck,
 } from '../../api/diagnostics.js'
 import { formatScanResults } from '../../utils/scanReport.js'
+import ModalDialog from './ModalDialog.jsx'
 
 const PORT_PRESETS = [
   { label: 'Web', ports: '80, 443, 8080, 8443' },
@@ -52,9 +53,7 @@ function getPortBadgeClass(state) {
 function getDefaultDiscoveryNetwork(target) {
   const cleaned = typeof target === 'string' ? target.trim() : ''
   if (!cleaned) return ''
-  const ipv4 = /^(\d{1,3}\.){3}\d{1,3}$/
   if (/^(\d{1,3}\.){3}\d{1,3}\/\d{1,2}$/.test(cleaned)) return cleaned
-  if (ipv4.test(cleaned)) return `${cleaned}/24`
   return ''
 }
 
@@ -155,7 +154,11 @@ export default function AssetDiagnosticsModal({
   onScanComplete,
   onFullScanStateChange,
 }) {
+  const titleId = useId()
   const [mode, setMode] = useState(initialMode)
+  const [closeConfirmationOpen, setCloseConfirmationOpen] = useState(false)
+  const closeButtonRef = useRef(null)
+  const keepOpenButtonRef = useRef(null)
 
   // Port scanner inputs & state
   const [portInput, setPortInput] = useState('22, 80, 443, 8080')
@@ -208,9 +211,6 @@ export default function AssetDiagnosticsModal({
   const [fullProbePorts, setFullProbePorts] = useState('80, 443, 22, 8080')
   const [fullTlsPort, setFullTlsPort] = useState('443')
   const [fullUrl, setFullUrl] = useState(asset?.target || '')
-  const [fullNetwork, setFullNetwork] = useState(
-    getDefaultDiscoveryNetwork(asset?.target)
-  )
   const [fullTimeout, setFullTimeout] = useState('3.0')
   const [fullWorkers, setFullWorkers] = useState('20')
   const [isRunningFullScan, setIsRunningFullScan] = useState(false)
@@ -218,6 +218,10 @@ export default function AssetDiagnosticsModal({
   const [fullScanResult, setFullScanResult] = useState(
     initialResults?.fullScan || null
   )
+
+  useEffect(() => {
+    if (closeConfirmationOpen && isOpen) keepOpenButtonRef.current?.focus()
+  }, [closeConfirmationOpen, isOpen])
 
   if (!isOpen || !asset) return null
 
@@ -381,11 +385,7 @@ export default function AssetDiagnosticsModal({
     setDiscoveryError('')
 
     const normalizedNetwork = discoveryNetwork.trim()
-    if (!normalizedNetwork) {
-      setDiscoveryError('Enter an IPv4 subnet in CIDR notation (e.g. 192.168.1.0/24).')
-      return
-    }
-    if (!normalizedNetwork.includes('/')) {
+    if (normalizedNetwork && !normalizedNetwork.includes('/')) {
       setDiscoveryError('Network must include a CIDR prefix length (e.g. 192.168.1.0/24).')
       return
     }
@@ -399,7 +399,7 @@ export default function AssetDiagnosticsModal({
     setIsDiscoveringHosts(true)
     try {
       const response = await runAssetHostDiscovery(asset.id, {
-        network: normalizedNetwork,
+        network: normalizedNetwork || undefined,
         timeout: parsedTimeout,
       })
       setDiscoveryResult(response.result)
@@ -453,7 +453,6 @@ export default function AssetDiagnosticsModal({
         probePorts,
         tlsPort: parsedTlsPort,
         url: fullUrl.trim() || undefined,
-        network: fullNetwork.trim() || undefined,
         timeout: parsedTimeout,
         maxWorkers: parsedWorkers,
       })
@@ -476,1341 +475,1355 @@ export default function AssetDiagnosticsModal({
     isDiscoveringHosts ||
     isRunningFullScan
 
+  const closeDialog = () => {
+    setCloseConfirmationOpen(false)
+    onClose()
+  }
+
+  const keepOpen = () => {
+    setCloseConfirmationOpen(false)
+    closeButtonRef.current?.focus()
+  }
+
+  const requestClose = () => {
+    if (isBusy) {
+      if (closeConfirmationOpen) {
+        setCloseConfirmationOpen(false)
+        closeButtonRef.current?.focus()
+      } else {
+        setCloseConfirmationOpen(true)
+      }
+      return
+    }
+
+    closeDialog()
+  }
+
   return (
-    <div className="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="diag-modal-title" onClick={onClose}>
-      <div className="modal-content modal-content-wide diag-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header diag-modal-header">
-          <div>
-            <div className="diag-asset-meta">
-              <span className="badge badge-blue">{asset.asset_type}</span>
-              <span className="table-cell-mono diag-asset-target">{asset.target}</span>
+    <ModalDialog
+      titleId={titleId}
+      descriptionId={closeConfirmationOpen ? `${titleId}-close-warning` : undefined}
+      onClose={requestClose}
+      closeOnBackdrop
+      busy={isBusy}
+      contentClassName="modal-content-wide diag-modal"
+    >
+      <div className="modal-header diag-modal-header">
+        <div>
+          <h3 id={titleId}>{asset.name}</h3>
+          <span className="table-cell-mono diag-asset-target">{asset.target}</span>
+        </div>
+        <button
+          ref={closeButtonRef}
+          className="modal-close-btn"
+          type="button"
+          onClick={requestClose}
+          aria-label="Close diagnostics modal"
+        >
+          <X size={18} />
+        </button>
+      </div>
+
+      {closeConfirmationOpen && (
+        <div className="diag-close-confirm">
+          <p id={`${titleId}-close-warning`} role="status" aria-live="assertive" aria-atomic="true">
+            {isBusy
+              ? 'A diagnostic is still running. Closing this window will not stop it; it will continue in the background.'
+              : 'The diagnostic has finished. Close this window?'}
+          </p>
+          <div className="diag-close-actions">
+            <button
+              ref={keepOpenButtonRef}
+              className="action-btn action-btn-outline"
+              type="button"
+              onClick={keepOpen}
+            >
+              Keep open
+            </button>
+            <button className="action-btn action-btn-danger" type="button" onClick={closeDialog}>
+              {isBusy ? 'Close anyway' : 'Close window'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="diag-mode-tabs" role="tablist" aria-label="Diagnostic tool">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === 'full_scan'}
+          className={`diag-mode-tab ${mode === 'full_scan' ? 'is-active' : ''}`}
+          onClick={() => setMode('full_scan')}
+        >
+          <Layers size={15} />
+          <span>Full Scan</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === 'port_scan'}
+          className={`diag-mode-tab ${mode === 'port_scan' ? 'is-active' : ''}`}
+          onClick={() => setMode('port_scan')}
+        >
+          <Radar size={15} />
+          <span>Port Scanner</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === 'host_check'}
+          className={`diag-mode-tab ${mode === 'host_check' ? 'is-active' : ''}`}
+          onClick={() => setMode('host_check')}
+        >
+          <Activity size={15} />
+          <span>Host Checker</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === 'dns_lookup'}
+          className={`diag-mode-tab ${mode === 'dns_lookup' ? 'is-active' : ''}`}
+          onClick={() => setMode('dns_lookup')}
+        >
+          <Globe size={15} />
+          <span>DNS Lookup</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === 'http_check'}
+          className={`diag-mode-tab ${mode === 'http_check' ? 'is-active' : ''}`}
+          onClick={() => setMode('http_check')}
+        >
+          <Link size={15} />
+          <span>HTTP Checker</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === 'tls_check'}
+          className={`diag-mode-tab ${mode === 'tls_check' ? 'is-active' : ''}`}
+          onClick={() => setMode('tls_check')}
+        >
+          <Lock size={15} />
+          <span>TLS Checker</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === 'host_discovery'}
+          className={`diag-mode-tab ${mode === 'host_discovery' ? 'is-active' : ''}`}
+          onClick={() => setMode('host_discovery')}
+        >
+          <Network size={15} />
+          <span>Host Discovery</span>
+        </button>
+      </div>
+
+      <div className={`diag-progress-track ${isBusy ? 'is-active' : ''}`} aria-hidden={!isBusy}>
+        <div className="diag-progress-bar" />
+      </div>
+
+      {mode === 'full_scan' ? (
+        <div role="tabpanel" className="diag-panel-body">
+          <form className="modal-form" onSubmit={handleRunFullScan}>
+            {fullScanError && (
+              <div className="dashboard-alert dashboard-alert-error diag-inline-alert" role="alert">
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                  <AlertCircle size={15} />
+                  {fullScanError}
+                </span>
+              </div>
+            )}
+
+            <details className="diag-options">
+              <summary>Options</summary>
+              <div className="diag-options-body">
+                <div className="diag-form-row">
+                  <div className="modal-form-group">
+                    <label htmlFor="diag-full-ports">Ports</label>
+                    <input
+                      id="diag-full-ports"
+                      className="diag-mono-input"
+                      type="text"
+                      value={fullPorts}
+                      onChange={(e) => {
+                        setFullPorts(e.target.value)
+                        setFullScanError('')
+                      }}
+                      disabled={isRunningFullScan}
+                      required
+                    />
+                  </div>
+                  <div className="modal-form-group">
+                    <label htmlFor="diag-full-probe-ports">Probe Ports</label>
+                    <input
+                      id="diag-full-probe-ports"
+                      className="diag-mono-input"
+                      type="text"
+                      value={fullProbePorts}
+                      onChange={(e) => {
+                        setFullProbePorts(e.target.value)
+                        setFullScanError('')
+                      }}
+                      disabled={isRunningFullScan}
+                      required
+                    />
+                  </div>
+                </div>
+
+                <div className="diag-form-row">
+                  <div className="modal-form-group">
+                    <label htmlFor="diag-full-url">URL Override</label>
+                    <input
+                      id="diag-full-url"
+                      className="diag-mono-input"
+                      type="text"
+                      value={fullUrl}
+                      onChange={(e) => {
+                        setFullUrl(e.target.value)
+                        setFullScanError('')
+                      }}
+                      placeholder="https://example.com"
+                      disabled={isRunningFullScan}
+                    />
+                  </div>
+                </div>
+
+                <div className="diag-form-row">
+                  <div className="modal-form-group">
+                    <label htmlFor="diag-full-tls-port">TLS Port</label>
+                    <input
+                      id="diag-full-tls-port"
+                      className="diag-mono-input"
+                      type="number"
+                      min="1"
+                      max="65535"
+                      value={fullTlsPort}
+                      onChange={(e) => {
+                        setFullTlsPort(e.target.value)
+                        setFullScanError('')
+                      }}
+                      disabled={isRunningFullScan}
+                      required
+                    />
+                  </div>
+                  <div className="modal-form-group">
+                    <label htmlFor="diag-full-timeout">Timeout (s)</label>
+                    <input
+                      id="diag-full-timeout"
+                      className="diag-mono-input"
+                      type="number"
+                      step="0.1"
+                      min="0.1"
+                      max="5.0"
+                      value={fullTimeout}
+                      onChange={(e) => {
+                        setFullTimeout(e.target.value)
+                        setFullScanError('')
+                      }}
+                      disabled={isRunningFullScan}
+                      required
+                    />
+                  </div>
+                  <div className="modal-form-group">
+                    <label htmlFor="diag-full-workers">Workers</label>
+                    <input
+                      id="diag-full-workers"
+                      className="diag-mono-input"
+                      type="number"
+                      min="1"
+                      max="20"
+                      value={fullWorkers}
+                      onChange={(e) => {
+                        setFullWorkers(e.target.value)
+                        setFullScanError('')
+                      }}
+                      disabled={isRunningFullScan}
+                      required
+                    />
+                  </div>
+                </div>
+              </div>
+            </details>
+
+            <div className="diag-submit-row diag-submit-end">
+              <button
+                className="action-btn action-btn-primary diag-run-btn"
+                type="submit"
+                disabled={isRunningFullScan}
+              >
+                {isRunningFullScan ? (
+                  <>
+                    <Loader2 size={14} className="is-spinning" />
+                    Running full scan...
+                  </>
+                ) : (
+                  <>
+                    <Layers size={14} />
+                    Run Full Scan
+                  </>
+                )}
+              </button>
             </div>
-            <h3 id="diag-modal-title">Diagnostics · {asset.name}</h3>
-          </div>
-          <button className="modal-close-btn" type="button" onClick={onClose} aria-label="Close diagnostics modal">
-            <X size={18} />
-          </button>
-        </div>
+          </form>
 
-        <div className="diag-mode-tabs" role="tablist" aria-label="Diagnostic tool">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'full_scan'}
-            className={`diag-mode-tab ${mode === 'full_scan' ? 'is-active' : ''}`}
-            onClick={() => setMode('full_scan')}
-          >
-            <Layers size={15} />
-            <span>Full Scan</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'port_scan'}
-            className={`diag-mode-tab ${mode === 'port_scan' ? 'is-active' : ''}`}
-            onClick={() => setMode('port_scan')}
-          >
-            <Radar size={15} />
-            <span>Port Scanner</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'host_check'}
-            className={`diag-mode-tab ${mode === 'host_check' ? 'is-active' : ''}`}
-            onClick={() => setMode('host_check')}
-          >
-            <Activity size={15} />
-            <span>Host Checker</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'dns_lookup'}
-            className={`diag-mode-tab ${mode === 'dns_lookup' ? 'is-active' : ''}`}
-            onClick={() => setMode('dns_lookup')}
-          >
-            <Globe size={15} />
-            <span>DNS Lookup</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'http_check'}
-            className={`diag-mode-tab ${mode === 'http_check' ? 'is-active' : ''}`}
-            onClick={() => setMode('http_check')}
-          >
-            <Link size={15} />
-            <span>HTTP Checker</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'tls_check'}
-            className={`diag-mode-tab ${mode === 'tls_check' ? 'is-active' : ''}`}
-            onClick={() => setMode('tls_check')}
-          >
-            <Lock size={15} />
-            <span>TLS Checker</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'host_discovery'}
-            className={`diag-mode-tab ${mode === 'host_discovery' ? 'is-active' : ''}`}
-            onClick={() => setMode('host_discovery')}
-          >
-            <Network size={15} />
-            <span>Host Discovery</span>
-          </button>
-        </div>
-
-        <div className={`diag-progress-track ${isBusy ? 'is-active' : ''}`} aria-hidden={!isBusy}>
-          <div className="diag-progress-bar" />
-        </div>
-
-        {mode === 'full_scan' ? (
-          <div role="tabpanel" className="diag-panel-body">
-            <form className="modal-form" onSubmit={handleRunFullScan}>
-              {fullScanError && (
+          {fullScanResult && (
+            <div className="diag-results-section diag-row-enter" aria-live="polite">
+              {fullScanResult.error && (
                 <div className="dashboard-alert dashboard-alert-error diag-inline-alert" role="alert">
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
                     <AlertCircle size={15} />
-                    {fullScanError}
+                    {fullScanResult.error}
                   </span>
                 </div>
               )}
 
-              <div className="diag-form-row">
-                <div className="modal-form-group">
-                  <label htmlFor="diag-full-ports">Port Scan Ports</label>
-                  <input
-                    id="diag-full-ports"
-                    className="diag-mono-input"
-                    type="text"
-                    value={fullPorts}
-                    onChange={(e) => {
-                      setFullPorts(e.target.value)
-                      setFullScanError('')
-                    }}
-                    disabled={isRunningFullScan}
-                    required
-                  />
+              <div className="diag-kpi-strip">
+                <div className="diag-kpi-item">
+                  <span>Completed</span>
+                  <strong className="diag-text-green">{fullScanResult.summary?.completed ?? 0}</strong>
                 </div>
-                <div className="modal-form-group">
-                  <label htmlFor="diag-full-probe-ports">Host Probe Ports</label>
-                  <input
-                    id="diag-full-probe-ports"
-                    className="diag-mono-input"
-                    type="text"
-                    value={fullProbePorts}
-                    onChange={(e) => {
-                      setFullProbePorts(e.target.value)
-                      setFullScanError('')
-                    }}
-                    disabled={isRunningFullScan}
-                    required
-                  />
+                <div className="diag-kpi-item">
+                  <span>Failed</span>
+                  <strong className="diag-text-red">{fullScanResult.summary?.failed ?? 0}</strong>
+                </div>
+                <div className="diag-kpi-item">
+                  <span>Skipped</span>
+                  <strong className="diag-text-yellow">{fullScanResult.summary?.skipped ?? 0}</strong>
+                </div>
+                <div className="diag-kpi-item">
+                  <span>Duration</span>
+                  <strong className="table-cell-mono">{fullScanResult.total_duration_ms ?? '—'} ms</strong>
                 </div>
               </div>
 
-              <div className="diag-form-row">
-                <div className="modal-form-group">
-                  <label htmlFor="diag-full-url">HTTP URL (optional override)</label>
-                  <input
-                    id="diag-full-url"
-                    className="diag-mono-input"
-                    type="text"
-                    value={fullUrl}
-                    onChange={(e) => {
-                      setFullUrl(e.target.value)
-                      setFullScanError('')
-                    }}
-                    placeholder="e.g. https://example.com"
-                    disabled={isRunningFullScan}
-                  />
-                </div>
-                <div className="modal-form-group">
-                  <label htmlFor="diag-full-network">Local IPv4 Subnet (optional ARP)</label>
-                  <input
-                    id="diag-full-network"
-                    className="diag-mono-input"
-                    type="text"
-                    value={fullNetwork}
-                    onChange={(e) => {
-                      setFullNetwork(e.target.value)
-                      setFullScanError('')
-                    }}
-                    placeholder="e.g. 192.168.1.0/24"
-                    disabled={isRunningFullScan}
-                  />
-                </div>
-              </div>
+              <ScanReportActions asset={asset} results={fullScanResult} scanType="full_scan" />
 
-              <div className="diag-form-row">
-                <div className="modal-form-group">
-                  <label htmlFor="diag-full-tls-port">TLS Port</label>
-                  <input
-                    id="diag-full-tls-port"
-                    className="diag-mono-input"
-                    type="number"
-                    min="1"
-                    max="65535"
-                    value={fullTlsPort}
-                    onChange={(e) => {
-                      setFullTlsPort(e.target.value)
-                      setFullScanError('')
-                    }}
-                    disabled={isRunningFullScan}
-                    required
-                  />
-                </div>
-                <div className="modal-form-group">
-                  <label htmlFor="diag-full-timeout">Timeout (0.1–5.0s)</label>
-                  <input
-                    id="diag-full-timeout"
-                    className="diag-mono-input"
-                    type="number"
-                    step="0.1"
-                    min="0.1"
-                    max="5.0"
-                    value={fullTimeout}
-                    onChange={(e) => {
-                      setFullTimeout(e.target.value)
-                      setFullScanError('')
-                    }}
-                    disabled={isRunningFullScan}
-                    required
-                  />
-                </div>
-                <div className="modal-form-group">
-                  <label htmlFor="diag-full-workers">Max Workers (1–20)</label>
-                  <input
-                    id="diag-full-workers"
-                    className="diag-mono-input"
-                    type="number"
-                    min="1"
-                    max="20"
-                    value={fullWorkers}
-                    onChange={(e) => {
-                      setFullWorkers(e.target.value)
-                      setFullScanError('')
-                    }}
-                    disabled={isRunningFullScan}
-                    required
-                  />
-                </div>
-              </div>
-
-              <div className="diag-submit-row">
-                <span className="diag-engine-hint">
-                  Engine: <code className="table-cell-mono">backend.engine.full_scan</code> · All modules
-                </span>
-                <button
-                  className="action-btn action-btn-primary diag-run-btn"
-                  type="submit"
-                  disabled={isRunningFullScan}
-                >
-                  {isRunningFullScan ? (
-                    <>
-                      <Loader2 size={14} className="is-spinning" />
-                      Running full scan...
-                    </>
-                  ) : (
-                    <>
-                      <Layers size={14} />
-                      Run Full Scan
-                    </>
-                  )}
-                </button>
-              </div>
-            </form>
-
-            {fullScanResult && (
-              <div className="diag-results-section diag-row-enter" aria-live="polite">
-                {fullScanResult.error && (
-                  <div className="dashboard-alert dashboard-alert-error diag-inline-alert" role="alert">
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
-                      <AlertCircle size={15} />
-                      {fullScanResult.error}
-                    </span>
-                  </div>
-                )}
-
-                <div className="diag-kpi-strip">
-                  <div className="diag-kpi-item">
-                    <span>Completed</span>
-                    <strong className="diag-text-green">{fullScanResult.summary?.completed ?? 0}</strong>
-                  </div>
-                  <div className="diag-kpi-item">
-                    <span>Failed</span>
-                    <strong className="diag-text-red">{fullScanResult.summary?.failed ?? 0}</strong>
-                  </div>
-                  <div className="diag-kpi-item">
-                    <span>Skipped</span>
-                    <strong className="diag-text-yellow">{fullScanResult.summary?.skipped ?? 0}</strong>
-                  </div>
-                  <div className="diag-kpi-item">
-                    <span>Duration</span>
-                    <strong className="table-cell-mono">{fullScanResult.total_duration_ms ?? '—'} ms</strong>
-                  </div>
-                </div>
-
-                <ScanReportActions asset={asset} results={fullScanResult} scanType="full_scan" />
-
-                <div className="dashboard-table-container diag-results-table-wrap">
-                  <table className="dashboard-table diag-results-table">
-                    <thead>
-                      <tr>
-                        <th>Module</th>
-                        <th>Status</th>
-                        <th>Summary</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(() => {
-                        const modules = fullScanResult.modules || {}
-                        const rows = [
-                          {
-                            key: 'host_check',
-                            label: 'Host Checker',
-                            summary: (m) => `${m.status || (m.online ? 'Online' : 'Offline')} (${m.response_time_ms ?? 0} ms)`,
+              <div className="dashboard-table-container diag-results-table-wrap">
+                <table className="dashboard-table diag-results-table">
+                  <thead>
+                    <tr>
+                      <th>Module</th>
+                      <th>Status</th>
+                      <th>Summary</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(() => {
+                      const modules = fullScanResult.modules || {}
+                      const rows = [
+                        {
+                          key: 'host_check',
+                          label: 'Host Checker',
+                          summary: (m) => `${m.status || (m.online ? 'Online' : 'Offline')} (${m.response_time_ms ?? 0} ms)`,
+                        },
+                        {
+                          key: 'port_scan',
+                          label: 'Port Scanner',
+                          summary: (m) => `Open ${m.summary?.open ?? 0}, Closed ${m.summary?.closed ?? 0}, Unknown ${m.summary?.unknown ?? 0}`,
+                        },
+                        {
+                          key: 'dns_lookup',
+                          label: 'DNS Lookup',
+                          summary: (m) => {
+                            const total = Object.values(m.records || {}).reduce(
+                              (sum, arr) => sum + (Array.isArray(arr) ? arr.length : 0),
+                              0
+                            )
+                            return `${total} record(s) for ${m.domain || '—'}`
                           },
-                          {
-                            key: 'port_scan',
-                            label: 'Port Scanner',
-                            summary: (m) => `Open ${m.summary?.open ?? 0}, Closed ${m.summary?.closed ?? 0}, Unknown ${m.summary?.unknown ?? 0}`,
-                          },
-                          {
-                            key: 'dns_lookup',
-                            label: 'DNS Lookup',
-                            summary: (m) => {
-                              const total = Object.values(m.records || {}).reduce(
-                                (sum, arr) => sum + (Array.isArray(arr) ? arr.length : 0),
-                                0
-                              )
-                              return `${total} record(s) for ${m.domain || '—'}`
-                            },
-                          },
-                          {
-                            key: 'ptr_lookup',
-                            label: 'Reverse DNS (PTR)',
-                            summary: (m) =>
-                              Array.isArray(m.hostnames) && m.hostnames.length
-                                ? m.hostnames.join(', ')
-                                : `No PTR for ${m.ip || '—'}`,
-                          },
-                          {
-                            key: 'http_check',
-                            label: 'HTTP Checker',
-                            summary: (m) => `HTTP ${m.status_code ?? '—'} (${m.response_time_ms ?? 0} ms) · ${m.final_url || m.url || ''}`,
-                          },
-                          {
-                            key: 'tls_check',
-                            label: 'TLS Checker',
-                            summary: (m) =>
-                              `${m.valid ? 'Valid' : 'Invalid'} · ${m.tls_version || '—'}${m.days_until_expiry != null ? ` · ${m.days_until_expiry}d left` : ''}`,
-                          },
-                          {
-                            key: 'host_discovery',
-                            label: 'Host Discovery',
-                            summary: (m) => `${m.summary?.discovered ?? 0}/${m.summary?.scanned_hosts ?? 0} host(s) on ${m.network || '—'}`,
-                          },
-                        ]
+                        },
+                        {
+                          key: 'ptr_lookup',
+                          label: 'Reverse DNS (PTR)',
+                          summary: (m) =>
+                            Array.isArray(m.hostnames) && m.hostnames.length
+                              ? m.hostnames.join(', ')
+                              : `No PTR for ${m.ip || '—'}`,
+                        },
+                        {
+                          key: 'http_check',
+                          label: 'HTTP Checker',
+                          summary: (m) => `HTTP ${m.status_code ?? '—'} (${m.response_time_ms ?? 0} ms) · ${m.final_url || m.url || ''}`,
+                        },
+                        {
+                          key: 'tls_check',
+                          label: 'TLS Checker',
+                          summary: (m) =>
+                            `${m.valid ? 'Valid' : 'Invalid'} · ${m.tls_version || '—'}${m.days_until_expiry != null ? ` · ${m.days_until_expiry}d left` : ''}`,
+                        },
+                      ]
 
-                        return rows.map((row) => {
-                          const mod = modules[row.key]
-                          if (!mod) return null
-                          const badgeClass = mod.skipped
-                            ? 'badge-yellow'
-                            : mod.error
-                              ? 'badge-red'
-                              : 'badge-green'
-                          const statusText = mod.skipped
-                            ? 'skipped'
-                            : mod.error
-                              ? 'failed'
-                              : 'completed'
-                          const detailText = mod.skipped
-                            ? mod.reason || 'Skipped'
-                            : mod.error
-                              ? mod.error
-                              : row.summary(mod)
+                      return rows.map((row) => {
+                        const mod = modules[row.key]
+                        if (!mod) return null
+                        const badgeClass = mod.skipped
+                          ? 'badge-yellow'
+                          : mod.error
+                            ? 'badge-red'
+                            : 'badge-green'
+                        const statusText = mod.skipped
+                          ? 'skipped'
+                          : mod.error
+                            ? 'failed'
+                            : 'completed'
+                        const detailText = mod.skipped
+                          ? mod.reason || 'Skipped'
+                          : mod.error
+                            ? mod.error
+                            : row.summary(mod)
 
-                          return (
-                            <tr key={row.key}>
-                              <td className="table-cell-mono">{row.label}</td>
-                              <td>
-                                <span className={`badge ${badgeClass}`}>{statusText}</span>
-                              </td>
-                              <td className="diag-detail-cell" style={{ wordBreak: 'break-word' }}>
-                                {detailText}
-                              </td>
-                            </tr>
-                          )
-                        })
-                      })()}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
-          </div>
-        ) : mode === 'port_scan' ? (
-          <div role="tabpanel" className="diag-panel-body">
-            <form className="modal-form" onSubmit={handleRunPortScan}>
-              {portError && (
-                <div className="dashboard-alert dashboard-alert-error diag-inline-alert" role="alert">
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
-                    <AlertCircle size={15} />
-                    {portError}
-                  </span>
-                </div>
-              )}
-
-              <div className="modal-form-group">
-                <div className="diag-label-row">
-                  <label htmlFor="diag-ports">Explicit TCP Ports (1–65535)</label>
-                  <div className="diag-presets">
-                    {PORT_PRESETS.map((preset) => (
-                      <button
-                        key={preset.label}
-                        type="button"
-                        className="diag-preset-chip"
-                        onClick={() => {
-                          setPortInput(preset.ports)
-                          setPortError('')
-                        }}
-                        disabled={isScanningPorts}
-                      >
-                        {preset.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <input
-                  id="diag-ports"
-                  className="diag-mono-input"
-                  type="text"
-                  value={portInput}
-                  onChange={(e) => {
-                    setPortInput(e.target.value)
-                    setPortError('')
-                  }}
-                  placeholder="e.g. 22, 80, 443, 8080"
-                  disabled={isScanningPorts}
-                  required
-                />
-              </div>
-
-              <div className="diag-form-row">
-                <div className="modal-form-group">
-                  <label htmlFor="diag-port-timeout">Timeout (0.1–5.0s)</label>
-                  <input
-                    id="diag-port-timeout"
-                    className="diag-mono-input"
-                    type="number"
-                    step="0.1"
-                    min="0.1"
-                    max="5.0"
-                    value={portTimeout}
-                    onChange={(e) => {
-                      setPortTimeout(e.target.value)
-                      setPortError('')
-                    }}
-                    disabled={isScanningPorts}
-                    required
-                  />
-                </div>
-                <div className="modal-form-group">
-                  <label htmlFor="diag-max-workers">Max Workers (1–20)</label>
-                  <input
-                    id="diag-max-workers"
-                    className="diag-mono-input"
-                    type="number"
-                    step="1"
-                    min="1"
-                    max="20"
-                    value={maxWorkers}
-                    onChange={(e) => {
-                      setMaxWorkers(e.target.value)
-                      setPortError('')
-                    }}
-                    disabled={isScanningPorts}
-                    required
-                  />
-                </div>
-              </div>
-
-              <div className="diag-submit-row">
-                <span className="diag-engine-hint">
-                  Engine: <code className="table-cell-mono">backend.engine.port_scanner</code>
-                </span>
-                <button
-                  className="action-btn action-btn-primary diag-run-btn"
-                  type="submit"
-                  disabled={isScanningPorts}
-                >
-                  {isScanningPorts ? (
-                    <>
-                      <Loader2 size={14} className="is-spinning" />
-                      Scanning ports...
-                    </>
-                  ) : (
-                    <>
-                      <Play size={14} />
-                      Run Port Scan
-                    </>
-                  )}
-                </button>
-              </div>
-            </form>
-
-            {portResult && (
-              <div className="diag-results-section" aria-live="polite">
-                {portResult.error && (
-                  <div className="dashboard-alert dashboard-alert-error diag-inline-alert" role="alert">
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
-                      <AlertCircle size={15} />
-                      {portResult.error}
-                    </span>
-                  </div>
-                )}
-
-                <div className="diag-kpi-strip">
-                  <div className="diag-kpi-item">
-                    <span>Resolved IP</span>
-                    <strong className="table-cell-mono">{portResult.resolved_ip || 'Unresolved'}</strong>
-                  </div>
-                  <div className="diag-kpi-item">
-                    <span>Open</span>
-                    <strong className="diag-text-green">{portResult.summary?.open ?? 0}</strong>
-                  </div>
-                  <div className="diag-kpi-item">
-                    <span>Closed</span>
-                    <strong className="diag-text-red">{portResult.summary?.closed ?? 0}</strong>
-                  </div>
-                  <div className="diag-kpi-item">
-                    <span>Unknown</span>
-                    <strong className="diag-text-yellow">{portResult.summary?.unknown ?? 0}</strong>
-                  </div>
-                  <div className="diag-kpi-item">
-                    <span>Duration</span>
-                    <strong className="table-cell-mono">{portResult.total_duration_ms} ms</strong>
-                  </div>
-                </div>
-
-                <ScanReportActions asset={asset} results={portResult} scanType="port_scan" />
-
-                <div className="dashboard-table-container diag-results-table-wrap">
-                  <table className="dashboard-table diag-results-table">
-                    <thead>
-                      <tr>
-                        <th>Port</th>
-                        <th>State</th>
-                        <th>Response Time</th>
-                        <th>Details</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(portResult.ports || []).map((entry, idx) => (
-                        <tr
-                          key={entry.port}
-                          className="diag-row-enter"
-                          style={{ animationDelay: `${Math.min(idx * 28, 280)}ms` }}
-                        >
-                          <td className="table-cell-mono">{entry.port}</td>
-                          <td>
-                            <span className={`badge ${getPortBadgeClass(entry.state)}`}>
-                              {entry.state === 'open' && <span className="diag-beacon-dot diag-beacon-online" />}
-                              {entry.state}
-                            </span>
-                          </td>
-                          <td className="table-cell-mono">{entry.response_time_ms} ms</td>
-                          <td className="diag-detail-cell">{entry.error || 'TCP handshake succeeded'}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
-          </div>
-        ) : mode === 'host_check' ? (
-          <div role="tabpanel" className="diag-panel-body">
-            <form className="modal-form" onSubmit={handleRunHostCheck}>
-              {hostError && (
-                <div className="dashboard-alert dashboard-alert-error diag-inline-alert" role="alert">
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
-                    <AlertCircle size={15} />
-                    {hostError}
-                  </span>
-                </div>
-              )}
-
-              <div className="modal-form-group">
-                <div className="diag-label-row">
-                  <label htmlFor="diag-probe-ports">TCP Probe Ports</label>
-                  <div className="diag-presets">
-                    {HOST_PROBE_PRESETS.map((preset) => (
-                      <button
-                        key={preset.label}
-                        type="button"
-                        className="diag-preset-chip"
-                        onClick={() => {
-                          setProbePortsInput(preset.ports)
-                          setHostError('')
-                        }}
-                        disabled={isCheckingHost}
-                      >
-                        {preset.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <input
-                  id="diag-probe-ports"
-                  className="diag-mono-input"
-                  type="text"
-                  value={probePortsInput}
-                  onChange={(e) => {
-                    setProbePortsInput(e.target.value)
-                    setHostError('')
-                  }}
-                  placeholder="e.g. 80, 443, 22, 8080"
-                  disabled={isCheckingHost}
-                  required
-                />
-              </div>
-
-              <div className="modal-form-group">
-                <label htmlFor="diag-host-timeout">Per-Port Timeout (0.1–5.0s)</label>
-                <input
-                  id="diag-host-timeout"
-                  className="diag-mono-input"
-                  type="number"
-                  step="0.1"
-                  min="0.1"
-                  max="5.0"
-                  value={hostTimeout}
-                  onChange={(e) => {
-                    setHostTimeout(e.target.value)
-                    setHostError('')
-                  }}
-                  disabled={isCheckingHost}
-                  required
-                />
-              </div>
-
-              <div className="diag-submit-row">
-                <span className="diag-engine-hint">
-                  Engine: <code className="table-cell-mono">backend.engine.HostChecker</code>
-                </span>
-                <button
-                  className="action-btn action-btn-primary diag-run-btn"
-                  type="submit"
-                  disabled={isCheckingHost}
-                >
-                  {isCheckingHost ? (
-                    <>
-                      <Loader2 size={14} className="is-spinning" />
-                      Checking host...
-                    </>
-                  ) : (
-                    <>
-                      <Activity size={14} />
-                      Check Host Availability
-                    </>
-                  )}
-                </button>
-              </div>
-            </form>
-
-            {hostResult && (
-              <div className="diag-results-section diag-row-enter" aria-live="polite">
-                <ScanReportActions asset={asset} results={hostResult} scanType="host_check" />
-                <div className={`diag-host-card ${hostResult.online ? 'is-online' : 'is-offline'}`}>
-                  <div className="diag-host-status-row">
-                    <div className="diag-host-status-left">
-                      <span className={`diag-host-icon ${hostResult.online ? 'is-online' : 'is-offline'}`}>
-                        {hostResult.online ? <Wifi size={18} /> : <WifiOff size={18} />}
-                      </span>
-                      <div>
-                        <div className="diag-host-badge-line">
-                          <span className={`diag-beacon-dot ${hostResult.online ? 'diag-beacon-online' : 'diag-beacon-offline'}`} />
-                          <strong>{hostResult.online ? 'Host Online' : 'Host Unreachable / Offline'}</strong>
-                        </div>
-                        <span className="table-cell-mono" style={{ fontSize: '0.8rem' }}>
-                          {hostResult.target}
-                        </span>
-                      </div>
-                    </div>
-                    <span className={`badge ${hostResult.online ? 'badge-green' : 'badge-red'}`}>
-                      {hostResult.online ? <CheckCircle2 size={12} style={{ marginRight: '4px' }} /> : <AlertCircle size={12} style={{ marginRight: '4px' }} />}
-                      {hostResult.status}
-                    </span>
-                  </div>
-
-                  <div className="diag-host-metrics">
-                    <div>
-                      <span>Response Time</span>
-                      <strong className="table-cell-mono">
-                        <Clock size={12} style={{ marginRight: '4px', verticalAlign: '-1px' }} />
-                        {hostResult.response_time_ms} ms
-                      </strong>
-                    </div>
-                    <div>
-                      <span>Probe Ports</span>
-                      <strong className="table-cell-mono">
-                        {(hostResult.probe_ports || []).join(', ')}
-                      </strong>
-                    </div>
-                    <div>
-                      <span>Timeout</span>
-                      <strong className="table-cell-mono">{hostResult.timeout}s</strong>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-        ) : mode === 'dns_lookup' ? (
-          <div role="tabpanel" className="diag-panel-body">
-            <form className="modal-form" onSubmit={handleRunDnsLookup}>
-              {dnsError && (
-                <div className="dashboard-alert dashboard-alert-error diag-inline-alert" role="alert">
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
-                    <AlertCircle size={15} />
-                    {dnsError}
-                  </span>
-                </div>
-              )}
-
-              <div className="modal-form-group">
-                <label htmlFor="diag-dns-timeout">Query Timeout (0.1–5.0s)</label>
-                <input
-                  id="diag-dns-timeout"
-                  className="diag-mono-input"
-                  type="number"
-                  step="0.1"
-                  min="0.1"
-                  max="5.0"
-                  value={dnsTimeout}
-                  onChange={(e) => {
-                    setDnsTimeout(e.target.value)
-                    setDnsError('')
-                  }}
-                  disabled={isLookingUpDns}
-                  required
-                />
-              </div>
-
-              <div className="diag-submit-row">
-                <span className="diag-engine-hint">
-                  Engine: <code className="table-cell-mono">backend.engine.dns_lookup</code>
-                </span>
-                <button
-                  className="action-btn action-btn-primary diag-run-btn"
-                  type="submit"
-                  disabled={isLookingUpDns}
-                >
-                  {isLookingUpDns ? (
-                    <>
-                      <Loader2 size={14} className="is-spinning" />
-                      Looking up DNS...
-                    </>
-                  ) : (
-                    <>
-                      <Globe size={14} />
-                      Run DNS Lookup
-                    </>
-                  )}
-                </button>
-              </div>
-            </form>
-
-            {dnsResult && (
-              <div className="diag-results-section diag-row-enter" aria-live="polite">
-                <ScanReportActions asset={asset} results={dnsResult} scanType="dns_lookup" />
-                {dnsResult.error && (
-                  <div className="dashboard-alert dashboard-alert-error diag-inline-alert" role="alert">
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
-                      <AlertCircle size={15} />
-                      {dnsResult.error}
-                    </span>
-                  </div>
-                )}
-
-                <div className="diag-kpi-strip">
-                  <div className="diag-kpi-item">
-                    <span>Domain</span>
-                    <strong className="table-cell-mono">{dnsResult.domain || '—'}</strong>
-                  </div>
-                  <div className="diag-kpi-item">
-                    <span>Record types</span>
-                    <strong className="table-cell-mono">
-                      {Object.keys(dnsResult.records || {}).length}
-                    </strong>
-                  </div>
-                  <div className="diag-kpi-item">
-                    <span>Duration</span>
-                    <strong className="table-cell-mono">{dnsResult.duration_ms ?? '—'} ms</strong>
-                  </div>
-                </div>
-
-                <div className="dashboard-table-container diag-results-table-wrap">
-                  <table className="dashboard-table diag-results-table">
-                    <thead>
-                      <tr>
-                        <th>Type</th>
-                        <th>Value</th>
-                        <th>TTL</th>
-                        <th>Details</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(() => {
-                        const recordTypes = ['A', 'AAAA', 'MX', 'NS', 'CNAME', 'TXT']
-                        const records = dnsResult.records || {}
-                        const errors = dnsResult.errors || {}
-                        const rows = []
-
-                        recordTypes.forEach((type) => {
-                          const entries = Array.isArray(records[type]) ? records[type] : []
-                          if (entries.length === 0) {
-                            rows.push({
-                              key: `${type}-empty`,
-                              type,
-                              value: errors[type] ? '—' : '(no records)',
-                              ttl: '—',
-                              details: errors[type] || 'No records returned',
-                              isError: Boolean(errors[type]),
-                            })
-                            return
-                          }
-                          entries.forEach((entry, index) => {
-                            rows.push({
-                              key: `${type}-${index}-${entry.value}`,
-                              type,
-                              value: entry.value ?? '—',
-                              ttl: entry.ttl ?? '—',
-                              details:
-                                type === 'MX' && entry.priority !== undefined
-                                  ? `priority ${entry.priority}`
-                                  : 'Record resolved',
-                              isError: false,
-                            })
-                          })
-                        })
-
-                        return rows.map((row, idx) => (
-                          <tr
-                            key={row.key}
-                            className="diag-row-enter"
-                            style={{ animationDelay: `${Math.min(idx * 24, 280)}ms` }}
-                          >
-                            <td className="table-cell-mono">{row.type}</td>
-                            <td className="table-cell-mono" style={{ wordBreak: 'break-word' }}>{row.value}</td>
-                            <td className="table-cell-mono">{row.ttl}</td>
-                            <td className={`diag-detail-cell ${row.isError ? 'diag-text-yellow' : ''}`}>
-                              {row.details}
+                        return (
+                          <tr key={row.key}>
+                            <td className="table-cell-mono">{row.label}</td>
+                            <td>
+                              <span className={`badge ${badgeClass}`}>{statusText}</span>
+                            </td>
+                            <td className="diag-detail-cell" style={{ wordBreak: 'break-word' }}>
+                              {detailText}
                             </td>
                           </tr>
-                        ))
-                      })()}
-                    </tbody>
-                  </table>
-                </div>
+                        )
+                      })
+                    })()}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      ) : mode === 'port_scan' ? (
+        <div role="tabpanel" className="diag-panel-body">
+          <form className="modal-form" onSubmit={handleRunPortScan}>
+            {portError && (
+              <div className="dashboard-alert dashboard-alert-error diag-inline-alert" role="alert">
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                  <AlertCircle size={15} />
+                  {portError}
+                </span>
               </div>
             )}
-          </div>
-        ) : mode === 'http_check' ? (
-          <div role="tabpanel" className="diag-panel-body">
-            <form className="modal-form" onSubmit={handleRunHttpCheck}>
-              {httpError && (
-                <div className="dashboard-alert dashboard-alert-error diag-inline-alert" role="alert">
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
-                    <AlertCircle size={15} />
-                    {httpError}
-                  </span>
+
+            <div className="modal-form-group">
+              <div className="diag-label-row">
+                <label htmlFor="diag-ports">Explicit TCP Ports (1–65535)</label>
+                <div className="diag-presets">
+                  {PORT_PRESETS.map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      className="diag-preset-chip"
+                      onClick={() => {
+                        setPortInput(preset.ports)
+                        setPortError('')
+                      }}
+                      disabled={isScanningPorts}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
                 </div>
-              )}
-
-              <div className="modal-form-group">
-                <label htmlFor="diag-http-url">URL (http/https or hostname)</label>
-                <input
-                  id="diag-http-url"
-                  className="diag-mono-input"
-                  type="text"
-                  value={httpUrl}
-                  onChange={(e) => {
-                    setHttpUrl(e.target.value)
-                    setHttpError('')
-                  }}
-                  placeholder="e.g. https://example.com"
-                  disabled={isCheckingHttp}
-                  required
-                />
               </div>
+              <input
+                id="diag-ports"
+                className="diag-mono-input"
+                type="text"
+                value={portInput}
+                onChange={(e) => {
+                  setPortInput(e.target.value)
+                  setPortError('')
+                }}
+                placeholder="e.g. 22, 80, 443, 8080"
+                disabled={isScanningPorts}
+                required
+              />
+            </div>
 
+            <div className="diag-form-row">
               <div className="modal-form-group">
-                <label htmlFor="diag-http-timeout">Request Timeout (0.1–5.0s)</label>
+                <label htmlFor="diag-port-timeout">Timeout (0.1–5.0s)</label>
                 <input
-                  id="diag-http-timeout"
+                  id="diag-port-timeout"
                   className="diag-mono-input"
                   type="number"
                   step="0.1"
                   min="0.1"
                   max="5.0"
-                  value={httpTimeout}
+                  value={portTimeout}
                   onChange={(e) => {
-                    setHttpTimeout(e.target.value)
-                    setHttpError('')
+                    setPortTimeout(e.target.value)
+                    setPortError('')
                   }}
-                  disabled={isCheckingHttp}
+                  disabled={isScanningPorts}
                   required
                 />
               </div>
-
-              <div className="diag-submit-row">
-                <span className="diag-engine-hint">
-                  Engine: <code className="table-cell-mono">backend.engine.http_checker</code>
-                </span>
-                <button
-                  className="action-btn action-btn-primary diag-run-btn"
-                  type="submit"
-                  disabled={isCheckingHttp}
-                >
-                  {isCheckingHttp ? (
-                    <>
-                      <Loader2 size={14} className="is-spinning" />
-                      Checking HTTP...
-                    </>
-                  ) : (
-                    <>
-                      <Link size={14} />
-                      Run HTTP Check
-                    </>
-                  )}
-                </button>
+              <div className="modal-form-group">
+                <label htmlFor="diag-max-workers">Max Workers (1–20)</label>
+                <input
+                  id="diag-max-workers"
+                  className="diag-mono-input"
+                  type="number"
+                  step="1"
+                  min="1"
+                  max="20"
+                  value={maxWorkers}
+                  onChange={(e) => {
+                    setMaxWorkers(e.target.value)
+                    setPortError('')
+                  }}
+                  disabled={isScanningPorts}
+                  required
+                />
               </div>
-            </form>
+            </div>
 
-            {httpResult && (
-              <div className="diag-results-section diag-row-enter" aria-live="polite">
-                <ScanReportActions asset={asset} results={httpResult} scanType="http_check" />
-                {httpResult.error && (
-                  <div className="dashboard-alert dashboard-alert-error diag-inline-alert" role="alert">
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
-                      <AlertCircle size={15} />
-                      {httpResult.error}
-                    </span>
-                  </div>
+            <div className="diag-submit-row diag-submit-end">
+              <button
+                className="action-btn action-btn-primary diag-run-btn"
+                type="submit"
+                disabled={isScanningPorts}
+              >
+                {isScanningPorts ? (
+                  <>
+                    <Loader2 size={14} className="is-spinning" />
+                    Scanning ports...
+                  </>
+                ) : (
+                  <>
+                    <Play size={14} />
+                    Run Port Scan
+                  </>
                 )}
+              </button>
+            </div>
+          </form>
 
-                <div className="diag-kpi-strip">
-                  <div className="diag-kpi-item">
-                    <span>Status</span>
-                    <strong className="table-cell-mono">{httpResult.status_code ?? '—'}</strong>
-                  </div>
-                  <div className="diag-kpi-item">
-                    <span>Response time</span>
-                    <strong className="table-cell-mono">{httpResult.response_time_ms ?? '—'} ms</strong>
-                  </div>
-                  <div className="diag-kpi-item">
-                    <span>Redirects</span>
-                    <strong className="table-cell-mono">{(httpResult.redirects || []).length}</strong>
-                  </div>
-                  <div className="diag-kpi-item">
-                    <span>Content type</span>
-                    <strong className="table-cell-mono" style={{ fontSize: '0.8rem' }}>{httpResult.content_type || '—'}</strong>
-                  </div>
-                </div>
-
-                <div className="diag-host-card is-online">
-                  <div className="diag-host-status-row">
-                    <div className="diag-host-status-left">
-                      <span className="diag-host-icon is-online">
-                        <Link size={18} />
-                      </span>
-                      <div>
-                        <div className="diag-host-badge-line">
-                          <span className="diag-beacon-dot diag-beacon-online" />
-                          <strong>{httpResult.status_code ? `HTTP ${httpResult.status_code}` : 'No HTTP response'}</strong>
-                        </div>
-                        <span className="table-cell-mono" style={{ fontSize: '0.8rem', wordBreak: 'break-word' }}>
-                          {httpResult.final_url || httpResult.url}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="diag-host-metrics">
-                    <div>
-                      <span>Requested URL</span>
-                      <strong className="table-cell-mono" style={{ wordBreak: 'break-word' }}>{httpResult.url || '—'}</strong>
-                    </div>
-                    <div>
-                      <span>Final URL</span>
-                      <strong className="table-cell-mono" style={{ wordBreak: 'break-word' }}>{httpResult.final_url || '—'}</strong>
-                    </div>
-                    <div>
-                      <span>Error</span>
-                      <strong className="table-cell-mono" style={{ wordBreak: 'break-word' }}>{httpResult.error || 'None'}</strong>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="dashboard-table-container diag-results-table-wrap">
-                  <table className="dashboard-table diag-results-table">
-                    <thead>
-                      <tr>
-                        <th>Header</th>
-                        <th>Value</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {Object.entries(httpResult.headers || {}).length === 0 ? (
-                        <tr>
-                          <td className="table-cell-mono">(none)</td>
-                          <td className="diag-detail-cell">No headers captured</td>
-                        </tr>
-                      ) : (
-                        Object.entries(httpResult.headers || {}).map(([key, value]) => (
-                          <tr key={key}>
-                            <td className="table-cell-mono">{key}</td>
-                            <td className="diag-detail-cell" style={{ wordBreak: 'break-word' }}>{String(value)}</td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
-          </div>
-        ) : mode === 'tls_check' ? (
-          <div role="tabpanel" className="diag-panel-body">
-            <form className="modal-form" onSubmit={handleRunTlsCheck}>
-              {tlsError && (
+          {portResult && (
+            <div className="diag-results-section" aria-live="polite">
+              {portResult.error && (
                 <div className="dashboard-alert dashboard-alert-error diag-inline-alert" role="alert">
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
                     <AlertCircle size={15} />
-                    {tlsError}
+                    {portResult.error}
                   </span>
                 </div>
               )}
 
-              <div className="diag-form-row">
-                <div className="modal-form-group">
-                  <label htmlFor="diag-tls-port">Port (1–65535)</label>
-                  <input
-                    id="diag-tls-port"
-                    className="diag-mono-input"
-                    type="number"
-                    step="1"
-                    min="1"
-                    max="65535"
-                    value={tlsPort}
-                    onChange={(e) => {
-                      setTlsPort(e.target.value)
-                      setTlsError('')
-                    }}
-                    disabled={isCheckingTls}
-                    required
-                  />
+              <div className="diag-kpi-strip">
+                <div className="diag-kpi-item">
+                  <span>Resolved IP</span>
+                  <strong className="table-cell-mono">{portResult.resolved_ip || 'Unresolved'}</strong>
                 </div>
-                <div className="modal-form-group">
-                  <label htmlFor="diag-tls-timeout">Timeout (0.1–5.0s)</label>
-                  <input
-                    id="diag-tls-timeout"
-                    className="diag-mono-input"
-                    type="number"
-                    step="0.1"
-                    min="0.1"
-                    max="5.0"
-                    value={tlsTimeout}
-                    onChange={(e) => {
-                      setTlsTimeout(e.target.value)
-                      setTlsError('')
-                    }}
-                    disabled={isCheckingTls}
-                    required
-                  />
+                <div className="diag-kpi-item">
+                  <span>Open</span>
+                  <strong className="diag-text-green">{portResult.summary?.open ?? 0}</strong>
+                </div>
+                <div className="diag-kpi-item">
+                  <span>Closed</span>
+                  <strong className="diag-text-red">{portResult.summary?.closed ?? 0}</strong>
+                </div>
+                <div className="diag-kpi-item">
+                  <span>Unknown</span>
+                  <strong className="diag-text-yellow">{portResult.summary?.unknown ?? 0}</strong>
+                </div>
+                <div className="diag-kpi-item">
+                  <span>Duration</span>
+                  <strong className="table-cell-mono">{portResult.total_duration_ms} ms</strong>
                 </div>
               </div>
 
-              <div className="diag-submit-row">
-                <span className="diag-engine-hint">
-                  Engine: <code className="table-cell-mono">backend.engine.tls_checker</code>
+              <ScanReportActions asset={asset} results={portResult} scanType="port_scan" />
+
+              <div className="dashboard-table-container diag-results-table-wrap">
+                <table className="dashboard-table diag-results-table">
+                  <thead>
+                    <tr>
+                      <th>Port</th>
+                      <th>State</th>
+                      <th>Response Time</th>
+                      <th>Details</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(portResult.ports || []).map((entry, idx) => (
+                      <tr
+                        key={entry.port}
+                        className="diag-row-enter"
+                        style={{ animationDelay: `${Math.min(idx * 28, 280)}ms` }}
+                      >
+                        <td className="table-cell-mono">{entry.port}</td>
+                        <td>
+                          <span className={`badge ${getPortBadgeClass(entry.state)}`}>
+                            {entry.state === 'open' && <span className="diag-beacon-dot diag-beacon-online" />}
+                            {entry.state}
+                          </span>
+                        </td>
+                        <td className="table-cell-mono">{entry.response_time_ms} ms</td>
+                        <td className="diag-detail-cell">{entry.error || 'TCP handshake succeeded'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      ) : mode === 'host_check' ? (
+        <div role="tabpanel" className="diag-panel-body">
+          <form className="modal-form" onSubmit={handleRunHostCheck}>
+            {hostError && (
+              <div className="dashboard-alert dashboard-alert-error diag-inline-alert" role="alert">
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                  <AlertCircle size={15} />
+                  {hostError}
                 </span>
-                <button
-                  className="action-btn action-btn-primary diag-run-btn"
-                  type="submit"
-                  disabled={isCheckingTls}
-                >
-                  {isCheckingTls ? (
-                    <>
-                      <Loader2 size={14} className="is-spinning" />
-                      Checking TLS...
-                    </>
-                  ) : (
-                    <>
-                      <Lock size={14} />
-                      Run TLS Check
-                    </>
-                  )}
-                </button>
               </div>
-            </form>
+            )}
 
-            {tlsResult && (
-              <div className="diag-results-section diag-row-enter" aria-live="polite">
-                <ScanReportActions asset={asset} results={tlsResult} scanType="tls_check" />
-                {tlsResult.error && (
-                  <div className="dashboard-alert dashboard-alert-error diag-inline-alert" role="alert">
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
-                      <AlertCircle size={15} />
-                      {tlsResult.error}
-                    </span>
-                  </div>
+            <div className="modal-form-group">
+              <div className="diag-label-row">
+                <label htmlFor="diag-probe-ports">TCP Probe Ports</label>
+                <div className="diag-presets">
+                  {HOST_PROBE_PRESETS.map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      className="diag-preset-chip"
+                      onClick={() => {
+                        setProbePortsInput(preset.ports)
+                        setHostError('')
+                      }}
+                      disabled={isCheckingHost}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <input
+                id="diag-probe-ports"
+                className="diag-mono-input"
+                type="text"
+                value={probePortsInput}
+                onChange={(e) => {
+                  setProbePortsInput(e.target.value)
+                  setHostError('')
+                }}
+                placeholder="e.g. 80, 443, 22, 8080"
+                disabled={isCheckingHost}
+                required
+              />
+            </div>
+
+            <div className="modal-form-group">
+              <label htmlFor="diag-host-timeout">Per-Port Timeout (0.1–5.0s)</label>
+              <input
+                id="diag-host-timeout"
+                className="diag-mono-input"
+                type="number"
+                step="0.1"
+                min="0.1"
+                max="5.0"
+                value={hostTimeout}
+                onChange={(e) => {
+                  setHostTimeout(e.target.value)
+                  setHostError('')
+                }}
+                disabled={isCheckingHost}
+                required
+              />
+            </div>
+
+            <div className="diag-submit-row diag-submit-end">
+              <button
+                className="action-btn action-btn-primary diag-run-btn"
+                type="submit"
+                disabled={isCheckingHost}
+              >
+                {isCheckingHost ? (
+                  <>
+                    <Loader2 size={14} className="is-spinning" />
+                    Checking host...
+                  </>
+                ) : (
+                  <>
+                    <Activity size={14} />
+                    Check Host Availability
+                  </>
                 )}
+              </button>
+            </div>
+          </form>
 
-                <div className="diag-kpi-strip">
-                  <div className="diag-kpi-item">
-                    <span>Valid</span>
-                    <strong className={tlsResult.valid ? 'diag-text-green' : 'diag-text-red'}>
-                      {tlsResult.valid ? 'Yes' : 'No'}
+          {hostResult && (
+            <div className="diag-results-section diag-row-enter" aria-live="polite">
+              <ScanReportActions asset={asset} results={hostResult} scanType="host_check" />
+              <div className={`diag-host-card ${hostResult.online ? 'is-online' : 'is-offline'}`}>
+                <div className="diag-host-status-row">
+                  <div className="diag-host-status-left">
+                    <span className={`diag-host-icon ${hostResult.online ? 'is-online' : 'is-offline'}`}>
+                      {hostResult.online ? <Wifi size={18} /> : <WifiOff size={18} />}
+                    </span>
+                    <div>
+                      <div className="diag-host-badge-line">
+                        <span className={`diag-beacon-dot ${hostResult.online ? 'diag-beacon-online' : 'diag-beacon-offline'}`} />
+                        <strong>{hostResult.online ? 'Host Online' : 'Host Unreachable / Offline'}</strong>
+                      </div>
+                      <span className="table-cell-mono" style={{ fontSize: '0.8rem' }}>
+                        {hostResult.target}
+                      </span>
+                    </div>
+                  </div>
+                  <span className={`badge ${hostResult.online ? 'badge-green' : 'badge-red'}`}>
+                    {hostResult.online ? <CheckCircle2 size={12} style={{ marginRight: '4px' }} /> : <AlertCircle size={12} style={{ marginRight: '4px' }} />}
+                    {hostResult.status}
+                  </span>
+                </div>
+
+                <div className="diag-host-metrics">
+                  <div>
+                    <span>Response Time</span>
+                    <strong className="table-cell-mono">
+                      <Clock size={12} style={{ marginRight: '4px', verticalAlign: '-1px' }} />
+                      {hostResult.response_time_ms} ms
                     </strong>
                   </div>
-                  <div className="diag-kpi-item">
-                    <span>TLS version</span>
-                    <strong className="table-cell-mono">{tlsResult.tls_version || '—'}</strong>
+                  <div>
+                    <span>Probe Ports</span>
+                    <strong className="table-cell-mono">
+                      {(hostResult.probe_ports || []).join(', ')}
+                    </strong>
                   </div>
-                  <div className="diag-kpi-item">
-                    <span>Days left</span>
-                    <strong className="table-cell-mono">{tlsResult.days_until_expiry ?? '—'}</strong>
-                  </div>
-                  <div className="diag-kpi-item">
-                    <span>Response time</span>
-                    <strong className="table-cell-mono">{tlsResult.response_time_ms ?? '—'} ms</strong>
+                  <div>
+                    <span>Timeout</span>
+                    <strong className="table-cell-mono">{hostResult.timeout}s</strong>
                   </div>
                 </div>
+              </div>
+            </div>
+          )}
+        </div>
+      ) : mode === 'dns_lookup' ? (
+        <div role="tabpanel" className="diag-panel-body">
+          <form className="modal-form" onSubmit={handleRunDnsLookup}>
+            {dnsError && (
+              <div className="dashboard-alert dashboard-alert-error diag-inline-alert" role="alert">
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                  <AlertCircle size={15} />
+                  {dnsError}
+                </span>
+              </div>
+            )}
 
-                <div className={`diag-host-card ${tlsResult.valid ? 'is-online' : 'is-offline'}`}>
-                  <div className="diag-host-status-row">
-                    <div className="diag-host-status-left">
-                      <span className={`diag-host-icon ${tlsResult.valid ? 'is-online' : 'is-offline'}`}>
-                        {tlsResult.valid ? <CheckCircle2 size={18} /> : <AlertCircle size={18} />}
-                      </span>
-                      <div>
-                        <div className="diag-host-badge-line">
-                          <span className={`diag-beacon-dot ${tlsResult.valid ? 'diag-beacon-online' : 'diag-beacon-offline'}`} />
-                          <strong>{tlsResult.valid ? 'Certificate valid' : 'Certificate invalid / check failed'}</strong>
-                        </div>
-                        <span className="table-cell-mono" style={{ fontSize: '0.8rem' }}>
-                          {tlsResult.hostname}:{tlsResult.port}
-                        </span>
+            <div className="modal-form-group">
+              <label htmlFor="diag-dns-timeout">Query Timeout (0.1–5.0s)</label>
+              <input
+                id="diag-dns-timeout"
+                className="diag-mono-input"
+                type="number"
+                step="0.1"
+                min="0.1"
+                max="5.0"
+                value={dnsTimeout}
+                onChange={(e) => {
+                  setDnsTimeout(e.target.value)
+                  setDnsError('')
+                }}
+                disabled={isLookingUpDns}
+                required
+              />
+            </div>
+
+            <div className="diag-submit-row diag-submit-end">
+              <button
+                className="action-btn action-btn-primary diag-run-btn"
+                type="submit"
+                disabled={isLookingUpDns}
+              >
+                {isLookingUpDns ? (
+                  <>
+                    <Loader2 size={14} className="is-spinning" />
+                    Looking up DNS...
+                  </>
+                ) : (
+                  <>
+                    <Globe size={14} />
+                    Run DNS Lookup
+                  </>
+                )}
+              </button>
+            </div>
+          </form>
+
+          {dnsResult && (
+            <div className="diag-results-section diag-row-enter" aria-live="polite">
+              <ScanReportActions asset={asset} results={dnsResult} scanType="dns_lookup" />
+              {dnsResult.error && (
+                <div className="dashboard-alert dashboard-alert-error diag-inline-alert" role="alert">
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                    <AlertCircle size={15} />
+                    {dnsResult.error}
+                  </span>
+                </div>
+              )}
+
+              <div className="diag-kpi-strip">
+                <div className="diag-kpi-item">
+                  <span>Domain</span>
+                  <strong className="table-cell-mono">{dnsResult.domain || '—'}</strong>
+                </div>
+                <div className="diag-kpi-item">
+                  <span>Record types</span>
+                  <strong className="table-cell-mono">
+                    {Object.keys(dnsResult.records || {}).length}
+                  </strong>
+                </div>
+                <div className="diag-kpi-item">
+                  <span>Duration</span>
+                  <strong className="table-cell-mono">{dnsResult.duration_ms ?? '—'} ms</strong>
+                </div>
+              </div>
+
+              <div className="dashboard-table-container diag-results-table-wrap">
+                <table className="dashboard-table diag-results-table">
+                  <thead>
+                    <tr>
+                      <th>Type</th>
+                      <th>Value</th>
+                      <th>TTL</th>
+                      <th>Details</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(() => {
+                      const recordTypes = ['A', 'AAAA', 'MX', 'NS', 'CNAME', 'TXT']
+                      const records = dnsResult.records || {}
+                      const errors = dnsResult.errors || {}
+                      const rows = []
+
+                      recordTypes.forEach((type) => {
+                        const entries = Array.isArray(records[type]) ? records[type] : []
+                        if (entries.length === 0) {
+                          rows.push({
+                            key: `${type}-empty`,
+                            type,
+                            value: errors[type] ? '—' : '(no records)',
+                            ttl: '—',
+                            details: errors[type] || 'No records returned',
+                            isError: Boolean(errors[type]),
+                          })
+                          return
+                        }
+                        entries.forEach((entry, index) => {
+                          rows.push({
+                            key: `${type}-${index}-${entry.value}`,
+                            type,
+                            value: entry.value ?? '—',
+                            ttl: entry.ttl ?? '—',
+                            details:
+                              type === 'MX' && entry.priority !== undefined
+                                ? `priority ${entry.priority}`
+                                : 'Record resolved',
+                            isError: false,
+                          })
+                        })
+                      })
+
+                      return rows.map((row, idx) => (
+                        <tr
+                          key={row.key}
+                          className="diag-row-enter"
+                          style={{ animationDelay: `${Math.min(idx * 24, 280)}ms` }}
+                        >
+                          <td className="table-cell-mono">{row.type}</td>
+                          <td className="table-cell-mono" style={{ wordBreak: 'break-word' }}>{row.value}</td>
+                          <td className="table-cell-mono">{row.ttl}</td>
+                          <td className={`diag-detail-cell ${row.isError ? 'diag-text-yellow' : ''}`}>
+                            {row.details}
+                          </td>
+                        </tr>
+                      ))
+                    })()}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      ) : mode === 'http_check' ? (
+        <div role="tabpanel" className="diag-panel-body">
+          <form className="modal-form" onSubmit={handleRunHttpCheck}>
+            {httpError && (
+              <div className="dashboard-alert dashboard-alert-error diag-inline-alert" role="alert">
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                  <AlertCircle size={15} />
+                  {httpError}
+                </span>
+              </div>
+            )}
+
+            <div className="modal-form-group">
+              <label htmlFor="diag-http-url">URL (http/https or hostname)</label>
+              <input
+                id="diag-http-url"
+                className="diag-mono-input"
+                type="text"
+                value={httpUrl}
+                onChange={(e) => {
+                  setHttpUrl(e.target.value)
+                  setHttpError('')
+                }}
+                placeholder="e.g. https://example.com"
+                disabled={isCheckingHttp}
+                required
+              />
+            </div>
+
+            <div className="modal-form-group">
+              <label htmlFor="diag-http-timeout">Request Timeout (0.1–5.0s)</label>
+              <input
+                id="diag-http-timeout"
+                className="diag-mono-input"
+                type="number"
+                step="0.1"
+                min="0.1"
+                max="5.0"
+                value={httpTimeout}
+                onChange={(e) => {
+                  setHttpTimeout(e.target.value)
+                  setHttpError('')
+                }}
+                disabled={isCheckingHttp}
+                required
+              />
+            </div>
+
+            <div className="diag-submit-row diag-submit-end">
+              <button
+                className="action-btn action-btn-primary diag-run-btn"
+                type="submit"
+                disabled={isCheckingHttp}
+              >
+                {isCheckingHttp ? (
+                  <>
+                    <Loader2 size={14} className="is-spinning" />
+                    Checking HTTP...
+                  </>
+                ) : (
+                  <>
+                    <Link size={14} />
+                    Run HTTP Check
+                  </>
+                )}
+              </button>
+            </div>
+          </form>
+
+          {httpResult && (
+            <div className="diag-results-section diag-row-enter" aria-live="polite">
+              <ScanReportActions asset={asset} results={httpResult} scanType="http_check" />
+              {httpResult.error && (
+                <div className="dashboard-alert dashboard-alert-error diag-inline-alert" role="alert">
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                    <AlertCircle size={15} />
+                    {httpResult.error}
+                  </span>
+                </div>
+              )}
+
+              <div className="diag-kpi-strip">
+                <div className="diag-kpi-item">
+                  <span>Status</span>
+                  <strong className="table-cell-mono">{httpResult.status_code ?? '—'}</strong>
+                </div>
+                <div className="diag-kpi-item">
+                  <span>Response time</span>
+                  <strong className="table-cell-mono">{httpResult.response_time_ms ?? '—'} ms</strong>
+                </div>
+                <div className="diag-kpi-item">
+                  <span>Redirects</span>
+                  <strong className="table-cell-mono">{(httpResult.redirects || []).length}</strong>
+                </div>
+                <div className="diag-kpi-item">
+                  <span>Content type</span>
+                  <strong className="table-cell-mono" style={{ fontSize: '0.8rem' }}>{httpResult.content_type || '—'}</strong>
+                </div>
+              </div>
+
+              <div className="diag-host-card is-online">
+                <div className="diag-host-status-row">
+                  <div className="diag-host-status-left">
+                    <span className="diag-host-icon is-online">
+                      <Link size={18} />
+                    </span>
+                    <div>
+                      <div className="diag-host-badge-line">
+                        <span className="diag-beacon-dot diag-beacon-online" />
+                        <strong>{httpResult.status_code ? `HTTP ${httpResult.status_code}` : 'No HTTP response'}</strong>
                       </div>
-                    </div>
-                    <span className={`badge ${tlsResult.valid ? 'badge-green' : 'badge-red'}`}>{tlsResult.tls_version || 'TLS'}</span>
-                  </div>
-
-                  <div className="diag-host-metrics">
-                    <div>
-                      <span>Subject CN</span>
-                      <strong className="table-cell-mono" style={{ wordBreak: 'break-word' }}>{tlsResult.subject?.commonName || '—'}</strong>
-                    </div>
-                    <div>
-                      <span>Issuer CN</span>
-                      <strong className="table-cell-mono" style={{ wordBreak: 'break-word' }}>{tlsResult.issuer?.commonName || '—'}</strong>
-                    </div>
-                    <div>
-                      <span>Expires at</span>
-                      <strong className="table-cell-mono" style={{ wordBreak: 'break-word' }}>{tlsResult.expires_at || '—'}</strong>
+                      <span className="table-cell-mono" style={{ fontSize: '0.8rem', wordBreak: 'break-word' }}>
+                        {httpResult.final_url || httpResult.url}
+                      </span>
                     </div>
                   </div>
                 </div>
 
-                <div className="dashboard-table-container diag-results-table-wrap">
-                  <table className="dashboard-table diag-results-table">
-                    <thead>
+                <div className="diag-host-metrics">
+                  <div>
+                    <span>Requested URL</span>
+                    <strong className="table-cell-mono" style={{ wordBreak: 'break-word' }}>{httpResult.url || '—'}</strong>
+                  </div>
+                  <div>
+                    <span>Final URL</span>
+                    <strong className="table-cell-mono" style={{ wordBreak: 'break-word' }}>{httpResult.final_url || '—'}</strong>
+                  </div>
+                  <div>
+                    <span>Error</span>
+                    <strong className="table-cell-mono" style={{ wordBreak: 'break-word' }}>{httpResult.error || 'None'}</strong>
+                  </div>
+                </div>
+              </div>
+
+              <div className="dashboard-table-container diag-results-table-wrap">
+                <table className="dashboard-table diag-results-table">
+                  <thead>
+                    <tr>
+                      <th>Header</th>
+                      <th>Value</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {Object.entries(httpResult.headers || {}).length === 0 ? (
                       <tr>
-                        <th>Field</th>
-                        <th>Value</th>
+                        <td className="table-cell-mono">(none)</td>
+                        <td className="diag-detail-cell">No headers captured</td>
                       </tr>
-                    </thead>
-                    <tbody>
-                      {[
-                        ['Hostname', tlsResult.hostname || '—'],
-                        ['Port', tlsResult.port ?? '—'],
-                        ['Subject', tlsResult.subject ? Object.entries(tlsResult.subject).map(([k,v]) => `${k}=${v}`).join(', ') : '—'],
-                        ['Issuer', tlsResult.issuer ? Object.entries(tlsResult.issuer).map(([k,v]) => `${k}=${v}`).join(', ') : '—'],
-                        ['SANs', Array.isArray(tlsResult.san) && tlsResult.san.length ? tlsResult.san.join(', ') : '—'],
-                        ['Error', tlsResult.error || 'None'],
-                      ].map(([label, value]) => (
-                        <tr key={label}>
-                          <td className="table-cell-mono">{label}</td>
+                    ) : (
+                      Object.entries(httpResult.headers || {}).map(([key, value]) => (
+                        <tr key={key}>
+                          <td className="table-cell-mono">{key}</td>
                           <td className="diag-detail-cell" style={{ wordBreak: 'break-word' }}>{String(value)}</td>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      ) : mode === 'tls_check' ? (
+        <div role="tabpanel" className="diag-panel-body">
+          <form className="modal-form" onSubmit={handleRunTlsCheck}>
+            {tlsError && (
+              <div className="dashboard-alert dashboard-alert-error diag-inline-alert" role="alert">
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                  <AlertCircle size={15} />
+                  {tlsError}
+                </span>
               </div>
             )}
-          </div>
-        ) : (
-          <div role="tabpanel" className="diag-panel-body">
-            <form className="modal-form" onSubmit={handleRunHostDiscovery}>
-              {discoveryError && (
+
+            <div className="diag-form-row">
+              <div className="modal-form-group">
+                <label htmlFor="diag-tls-port">Port (1–65535)</label>
+                <input
+                  id="diag-tls-port"
+                  className="diag-mono-input"
+                  type="number"
+                  step="1"
+                  min="1"
+                  max="65535"
+                  value={tlsPort}
+                  onChange={(e) => {
+                    setTlsPort(e.target.value)
+                    setTlsError('')
+                  }}
+                  disabled={isCheckingTls}
+                  required
+                />
+              </div>
+              <div className="modal-form-group">
+                <label htmlFor="diag-tls-timeout">Timeout (0.1–5.0s)</label>
+                <input
+                  id="diag-tls-timeout"
+                  className="diag-mono-input"
+                  type="number"
+                  step="0.1"
+                  min="0.1"
+                  max="5.0"
+                  value={tlsTimeout}
+                  onChange={(e) => {
+                    setTlsTimeout(e.target.value)
+                    setTlsError('')
+                  }}
+                  disabled={isCheckingTls}
+                  required
+                />
+              </div>
+            </div>
+
+            <div className="diag-submit-row diag-submit-end">
+              <button
+                className="action-btn action-btn-primary diag-run-btn"
+                type="submit"
+                disabled={isCheckingTls}
+              >
+                {isCheckingTls ? (
+                  <>
+                    <Loader2 size={14} className="is-spinning" />
+                    Checking TLS...
+                  </>
+                ) : (
+                  <>
+                    <Lock size={14} />
+                    Run TLS Check
+                  </>
+                )}
+              </button>
+            </div>
+          </form>
+
+          {tlsResult && (
+            <div className="diag-results-section diag-row-enter" aria-live="polite">
+              <ScanReportActions asset={asset} results={tlsResult} scanType="tls_check" />
+              {tlsResult.error && (
                 <div className="dashboard-alert dashboard-alert-error diag-inline-alert" role="alert">
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
                     <AlertCircle size={15} />
-                    {discoveryError}
+                    {tlsResult.error}
                   </span>
                 </div>
               )}
 
-              <div className="diag-form-row">
-                <div className="modal-form-group">
-                  <label htmlFor="diag-discovery-network">Local IPv4 Network (CIDR)</label>
-                  <input
-                    id="diag-discovery-network"
-                    className="diag-mono-input"
-                    type="text"
-                    value={discoveryNetwork}
-                    onChange={(e) => {
-                      setDiscoveryNetwork(e.target.value)
-                      setDiscoveryError('')
-                    }}
-                    placeholder="e.g. 192.168.1.0/24"
-                    disabled={isDiscoveringHosts}
-                    required
-                  />
+              <div className="diag-kpi-strip">
+                <div className="diag-kpi-item">
+                  <span>Valid</span>
+                  <strong className={tlsResult.valid ? 'diag-text-green' : 'diag-text-red'}>
+                    {tlsResult.valid ? 'Yes' : 'No'}
+                  </strong>
                 </div>
-                <div className="modal-form-group">
-                  <label htmlFor="diag-discovery-timeout">ARP Timeout (0.1–5.0s)</label>
-                  <input
-                    id="diag-discovery-timeout"
-                    className="diag-mono-input"
-                    type="number"
-                    step="0.1"
-                    min="0.1"
-                    max="5.0"
-                    value={discoveryTimeout}
-                    onChange={(e) => {
-                      setDiscoveryTimeout(e.target.value)
-                      setDiscoveryError('')
-                    }}
-                    disabled={isDiscoveringHosts}
-                    required
-                  />
+                <div className="diag-kpi-item">
+                  <span>TLS version</span>
+                  <strong className="table-cell-mono">{tlsResult.tls_version || '—'}</strong>
+                </div>
+                <div className="diag-kpi-item">
+                  <span>Days left</span>
+                  <strong className="table-cell-mono">{tlsResult.days_until_expiry ?? '—'}</strong>
+                </div>
+                <div className="diag-kpi-item">
+                  <span>Response time</span>
+                  <strong className="table-cell-mono">{tlsResult.response_time_ms ?? '—'} ms</strong>
                 </div>
               </div>
 
-              <span className="diag-engine-hint">
-                Private or loopback IPv4 only, prefix /22 or smaller (at most 1024 addresses).
-              </span>
-
-              <div className="diag-submit-row">
-                <span className="diag-engine-hint">
-                  Engine: <code className="table-cell-mono">backend.engine.discovery</code> · ARP
-                </span>
-                <button
-                  className="action-btn action-btn-primary diag-run-btn"
-                  type="submit"
-                  disabled={isDiscoveringHosts}
-                >
-                  {isDiscoveringHosts ? (
-                    <>
-                      <Loader2 size={14} className="is-spinning" />
-                      Discovering hosts...
-                    </>
-                  ) : (
-                    <>
-                      <Network size={14} />
-                      Run Host Discovery
-                    </>
-                  )}
-                </button>
-              </div>
-            </form>
-
-            {discoveryResult && (
-              <div className="diag-results-section diag-row-enter" aria-live="polite">
-                <ScanReportActions asset={asset} results={discoveryResult} scanType="host_discovery" />
-                {discoveryResult.error && (
-                  <div className="dashboard-alert dashboard-alert-error diag-inline-alert" role="alert">
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
-                      <AlertCircle size={15} />
-                      {discoveryResult.error}
+              <div className={`diag-host-card ${tlsResult.valid ? 'is-online' : 'is-offline'}`}>
+                <div className="diag-host-status-row">
+                  <div className="diag-host-status-left">
+                    <span className={`diag-host-icon ${tlsResult.valid ? 'is-online' : 'is-offline'}`}>
+                      {tlsResult.valid ? <CheckCircle2 size={18} /> : <AlertCircle size={18} />}
                     </span>
+                    <div>
+                      <div className="diag-host-badge-line">
+                        <span className={`diag-beacon-dot ${tlsResult.valid ? 'diag-beacon-online' : 'diag-beacon-offline'}`} />
+                        <strong>{tlsResult.valid ? 'Certificate valid' : 'Certificate invalid / check failed'}</strong>
+                      </div>
+                      <span className="table-cell-mono" style={{ fontSize: '0.8rem' }}>
+                        {tlsResult.hostname}:{tlsResult.port}
+                      </span>
+                    </div>
                   </div>
-                )}
-
-                <div className="diag-kpi-strip">
-                  <div className="diag-kpi-item">
-                    <span>Network</span>
-                    <strong className="table-cell-mono">{discoveryResult.network || '—'}</strong>
-                  </div>
-                  <div className="diag-kpi-item">
-                    <span>Discovered</span>
-                    <strong className="diag-text-green">
-                      {discoveryResult.summary?.discovered ?? 0}
-                    </strong>
-                  </div>
-                  <div className="diag-kpi-item">
-                    <span>Scanned hosts</span>
-                    <strong className="table-cell-mono">
-                      {discoveryResult.summary?.scanned_hosts ?? 0}
-                    </strong>
-                  </div>
-                  <div className="diag-kpi-item">
-                    <span>Duration</span>
-                    <strong className="table-cell-mono">
-                      {discoveryResult.total_duration_ms ?? '—'} ms
-                    </strong>
-                  </div>
+                  <span className={`badge ${tlsResult.valid ? 'badge-green' : 'badge-red'}`}>{tlsResult.tls_version || 'TLS'}</span>
                 </div>
 
-                <div className="dashboard-table-container diag-results-table-wrap">
-                  <table className="dashboard-table diag-results-table">
-                    <thead>
-                      <tr>
-                        <th>IP Address</th>
-                        <th>MAC Address</th>
-                        <th>Hostname</th>
+                <div className="diag-host-metrics">
+                  <div>
+                    <span>Subject CN</span>
+                    <strong className="table-cell-mono" style={{ wordBreak: 'break-word' }}>{tlsResult.subject?.commonName || '—'}</strong>
+                  </div>
+                  <div>
+                    <span>Issuer CN</span>
+                    <strong className="table-cell-mono" style={{ wordBreak: 'break-word' }}>{tlsResult.issuer?.commonName || '—'}</strong>
+                  </div>
+                  <div>
+                    <span>Expires at</span>
+                    <strong className="table-cell-mono" style={{ wordBreak: 'break-word' }}>{tlsResult.expires_at || '—'}</strong>
+                  </div>
+                </div>
+              </div>
+
+              <div className="dashboard-table-container diag-results-table-wrap">
+                <table className="dashboard-table diag-results-table">
+                  <thead>
+                    <tr>
+                      <th>Field</th>
+                      <th>Value</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {[
+                      ['Hostname', tlsResult.hostname || '—'],
+                      ['Port', tlsResult.port ?? '—'],
+                      ['Subject', tlsResult.subject ? Object.entries(tlsResult.subject).map(([k,v]) => `${k}=${v}`).join(', ') : '—'],
+                      ['Issuer', tlsResult.issuer ? Object.entries(tlsResult.issuer).map(([k,v]) => `${k}=${v}`).join(', ') : '—'],
+                      ['SANs', Array.isArray(tlsResult.san) && tlsResult.san.length ? tlsResult.san.join(', ') : '—'],
+                      ['Error', tlsResult.error || 'None'],
+                    ].map(([label, value]) => (
+                      <tr key={label}>
+                        <td className="table-cell-mono">{label}</td>
+                        <td className="diag-detail-cell" style={{ wordBreak: 'break-word' }}>{String(value)}</td>
                       </tr>
-                    </thead>
-                    <tbody>
-                      {Array.isArray(discoveryResult.hosts) && discoveryResult.hosts.length > 0 ? (
-                        discoveryResult.hosts.map((host, idx) => (
-                          <tr
-                            key={host.ip}
-                            className="diag-row-enter"
-                            style={{ animationDelay: `${Math.min(idx * 24, 280)}ms` }}
-                          >
-                            <td className="table-cell-mono">{host.ip}</td>
-                            <td className="table-cell-mono">{host.mac || '—'}</td>
-                            <td className="diag-detail-cell">{host.hostname || '—'}</td>
-                          </tr>
-                        ))
-                      ) : (
-                        <tr>
-                          <td className="table-cell-mono">(none)</td>
-                          <td className="table-cell-mono">—</td>
-                          <td className="diag-detail-cell">No ARP replies received</td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div role="tabpanel" className="diag-panel-body">
+          <form className="modal-form" onSubmit={handleRunHostDiscovery}>
+            {discoveryError && (
+              <div className="dashboard-alert dashboard-alert-error diag-inline-alert" role="alert">
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                  <AlertCircle size={15} />
+                  {discoveryError}
+                </span>
               </div>
             )}
-          </div>
-        )}
-      </div>
-    </div>
+
+            <div className="diag-form-row">
+              <div className="modal-form-group">
+                <label htmlFor="diag-discovery-network">Local IPv4 Subnet (Optional CIDR)</label>
+                <input
+                  id="diag-discovery-network"
+                  className="diag-mono-input"
+                  type="text"
+                  value={discoveryNetwork}
+                  onChange={(e) => {
+                    setDiscoveryNetwork(e.target.value)
+                    setDiscoveryError('')
+                  }}
+                  placeholder="Leave empty to discover hosts for this page"
+                  disabled={isDiscoveringHosts}
+                />
+              </div>
+              <div className="modal-form-group">
+                <label htmlFor="diag-discovery-timeout">Timeout (0.1–5.0s)</label>
+                <input
+                  id="diag-discovery-timeout"
+                  className="diag-mono-input"
+                  type="number"
+                  step="0.1"
+                  min="0.1"
+                  max="5.0"
+                  value={discoveryTimeout}
+                  onChange={(e) => {
+                    setDiscoveryTimeout(e.target.value)
+                    setDiscoveryError('')
+                  }}
+                  disabled={isDiscoveringHosts}
+                  required
+                />
+              </div>
+            </div>
+
+            <div className="diag-submit-row diag-submit-end">
+              <button
+                className="action-btn action-btn-primary diag-run-btn"
+                type="submit"
+                disabled={isDiscoveringHosts}
+              >
+                {isDiscoveringHosts ? (
+                  <>
+                    <Loader2 size={14} className="is-spinning" />
+                    Discovering hosts...
+                  </>
+                ) : (
+                  <>
+                    <Network size={14} />
+                    Run Host Discovery
+                  </>
+                )}
+              </button>
+            </div>
+          </form>
+
+          {discoveryResult && (
+            <div className="diag-results-section diag-row-enter" aria-live="polite">
+              <ScanReportActions asset={asset} results={discoveryResult} scanType="host_discovery" />
+              {discoveryResult.error && (
+                <div className="dashboard-alert dashboard-alert-error diag-inline-alert" role="alert">
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                    <AlertCircle size={15} />
+                    {discoveryResult.error}
+                  </span>
+                </div>
+              )}
+
+              <div className="diag-kpi-strip">
+                <div className="diag-kpi-item">
+                  <span>Network</span>
+                  <strong className="table-cell-mono">{discoveryResult.network || '—'}</strong>
+                </div>
+                <div className="diag-kpi-item">
+                  <span>Discovered</span>
+                  <strong className="diag-text-green">
+                    {discoveryResult.summary?.discovered ?? 0}
+                  </strong>
+                </div>
+                <div className="diag-kpi-item">
+                  <span>Scanned hosts</span>
+                  <strong className="table-cell-mono">
+                    {discoveryResult.summary?.scanned_hosts ?? 0}
+                  </strong>
+                </div>
+                <div className="diag-kpi-item">
+                  <span>Duration</span>
+                  <strong className="table-cell-mono">
+                    {discoveryResult.total_duration_ms ?? '—'} ms
+                  </strong>
+                </div>
+              </div>
+
+              <div className="dashboard-table-container diag-results-table-wrap">
+                <table className="dashboard-table diag-results-table">
+                  <thead>
+                    <tr>
+                      <th>IP Address</th>
+                      <th>MAC Address</th>
+                      <th>Hostname</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {Array.isArray(discoveryResult.hosts) && discoveryResult.hosts.length > 0 ? (
+                      discoveryResult.hosts.map((host, idx) => (
+                        <tr
+                          key={host.ip}
+                          className="diag-row-enter"
+                          style={{ animationDelay: `${Math.min(idx * 24, 280)}ms` }}
+                        >
+                          <td className="table-cell-mono">{host.ip}</td>
+                          <td className="table-cell-mono">{host.mac || '—'}</td>
+                          <td className="diag-detail-cell">{host.hostname || '—'}</td>
+                        </tr>
+                      ))
+                    ) : (
+                      <tr>
+                        <td className="table-cell-mono">(none)</td>
+                        <td className="table-cell-mono">—</td>
+                        <td className="diag-detail-cell">No hosts discovered</td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </ModalDialog>
   )
 }

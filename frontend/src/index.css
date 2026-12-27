@@ -2,30 +2,40 @@
 :root {
   --navy: #090d16;
   --background: #090d16;
-  --surface: #111722;
-  --surface-secondary: #171f2d;
-  --surface-hover: #1c2738;
+  --surface: #0f1522;
+  --surface-secondary: #161e2c;
+  --surface-hover: #1d283a;
+  --surface-elevated: #141c2a;
 
   --blue: #3994e6;
   --blue-hover: #60a5fa;
-  --blue-muted: rgba(57, 148, 230, 0.12);
+  --blue-muted: rgba(57, 148, 230, 0.10);
 
   --green: #00d6a0;
   --red: #f05270;
   --yellow: #f5b942;
+  --purple: #a78bfa;
+  --slate: #94a3b8;
 
-  --text-primary: #dce5f1;
-  --text-secondary: #a0aec0;
-  --text-muted: #77849a;
+  --text-primary: #f1f5f9;
+  --text-secondary: #a5b2c4;
+  --text-muted: #6b788c;
+  --text-inverse: #090d16;
 
-  --border: #263244;
-  --border-subtle: rgba(148, 163, 184, 0.1);
+  --border: #24303f;
+  --border-soft: rgba(36, 48, 63, 0.5);
+  --border-strong: rgba(57, 148, 230, 0.25);
 
-  --radius-sm: 5px;
-  --radius-md: 8px;
-  --radius-lg: 12px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
 
-  --font-main: 'Inter', 'Segoe UI', sans-serif;
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35), 0 1px 2px rgba(0, 0, 0, 0.2);
+  --shadow-md: 0 6px 18px rgba(0, 0, 0, 0.4), 0 2px 6px rgba(0, 0, 0, 0.25);
+  --shadow-lg: 0 16px 48px rgba(0, 0, 0, 0.45);
+
+  --font-main: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono', 'Consolas', monospace;
 
   font-family: var(--font-main);
@@ -41,8 +51,13 @@
   color-scheme: dark;
 }
 
+html {
+  scroll-behavior: smooth;
+}
+
 * {
   box-sizing: border-box;
+  tap-highlight-color: transparent;
 }
 
 body {
@@ -52,6 +67,7 @@ body {
   background: var(--background);
   color: var(--text-primary);
   overflow-x: hidden;
+  -webkit-tap-highlight-color: transparent;
 }
 
 #root {
@@ -65,14 +81,16 @@ input,
 select,
 textarea {
   font: inherit;
+  -webkit-tap-highlight-color: transparent;
 }
 
 button {
   cursor: pointer;
+  outline: none;
 }
 
 ::selection {
-  background: rgba(57, 148, 230, 0.3);
+  background: rgba(57, 148, 230, 0.35);
   color: #ffffff;
 }
 
@@ -92,4 +110,22 @@ button {
 
 ::-webkit-scrollbar-thumb:hover {
   background: #50627c;
+}
+
+/* Focus-visible polish */
+*:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+/* Reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
