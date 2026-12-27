@@ -12,6 +12,10 @@ function normalizeResults(results) {
   return results
 }
 
+export function getScanResults(scan) {
+  return normalizeResults(scan?.results_json)
+}
+
 export function getScanType(scan) {
   const results = normalizeResults(scan?.results_json)
   const type = results?.scan_type || scan?.scan_type

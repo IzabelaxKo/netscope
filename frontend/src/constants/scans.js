@@ -10,7 +10,7 @@ export const SCAN_CATALOG = [
     id: 'full_scan',
     mode: 'full_scan',
     name: 'Full Scan',
-    description: 'Run all diagnostics (Host, Ports, DNS/PTR, HTTP, TLS, Discovery) in one scan.',
+    description: 'Run page diagnostics (Host, Ports, DNS/PTR, HTTP, TLS) in one scan.',
     icon: Layers,
     tone: 'info',
     actionLabel: 'Run full scan',
