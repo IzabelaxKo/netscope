@@ -3,7 +3,7 @@ import datetime
 from config import app, db
 from flask import jsonify, request
 from models import Asset, AuthorizationRequest, ScanRun
-from enpoints.users_endpoints import token_required
+from endpoints.users_endpoints import token_required
 
 
 # assets:
@@ -45,7 +45,9 @@ def user_create_asset(current_user):
 @app.route('/user/assets/<int:asset_id>', methods=['DELETE'])
 @token_required
 def user_delete_asset(current_user, asset_id):
-    asset = Asset.query.get_or_404(asset_id)
+    asset = db.session.get(Asset, asset_id)
+    if not asset:
+        return jsonify({'error': 'Asset not found.'}), 404
     if current_user.role != 'admin' and asset.user_id != current_user.id:
         return jsonify({'error': 'You do not have permission to delete this asset.'}), 403
 
@@ -56,7 +58,9 @@ def user_delete_asset(current_user, asset_id):
 @app.route('/user/asset_edit/<int:asset_id>', methods=['POST'])
 @token_required
 def user_edit_asset(current_user, asset_id):
-    asset = Asset.query.get_or_404(asset_id)
+    asset = db.session.get(Asset, asset_id)
+    if not asset:
+        return jsonify({'error': 'Asset not found.'}), 404
     if current_user.role != 'admin' and asset.user_id != current_user.id:
         return jsonify({'error': 'You do not have permission to edit this asset.'}), 403
 
@@ -108,7 +112,9 @@ def user_create_authorization_request(current_user):
     ):
         return jsonify({'error': 'expires_in_days must be an integer between 1 and 365.'}), 400
 
-    asset = Asset.query.get_or_404(asset_id)
+    asset = db.session.get(Asset, asset_id)
+    if not asset:
+        return jsonify({'error': 'Asset not found.'}), 404
     if current_user.role != 'admin' and asset.user_id != current_user.id:
         return jsonify({'error': 'You do not have permission to request authorization for this asset.'}), 403
 
@@ -136,7 +142,9 @@ def user_create_authorization_request(current_user):
 @app.route('/user/authorization_requests/<int:req_id>', methods=['DELETE'])
 @token_required
 def user_delete_authorization_request(current_user, req_id):
-    auth_request = AuthorizationRequest.query.get_or_404(req_id)
+    auth_request = db.session.get(AuthorizationRequest, req_id)
+    if not auth_request:
+        return jsonify({'error': 'Authorization request not found.'}), 404
     asset = db.session.get(Asset, auth_request.asset_id)
     if current_user.role != 'admin' and (not asset or asset.user_id != current_user.id):
         return jsonify({'error': 'You do not have permission to delete this request.'}), 403
@@ -168,16 +176,24 @@ def user_create_scan_run(current_user):
     if isinstance(asset_id, bool) or not isinstance(asset_id, int) or asset_id < 1:
         return jsonify({'error': 'A valid asset_id is required.'}), 400
 
-    asset = Asset.query.get_or_404(asset_id)
+    asset = db.session.get(Asset, asset_id)
+    if not asset:
+        return jsonify({'error': 'Asset not found.'}), 404
     if current_user.role != 'admin' and asset.user_id != current_user.id:
         return jsonify({'error': 'You do not have permission to record a scan for this asset.'}), 403
 
-    # If asset is a private page or restricted asset, require administrator authorization.
+    # If asset is a private page or restricted asset, require active target-bound authorization.
     if asset.asset_type in ['private_page', 'private', 'internal']:
         auth = AuthorizationRequest.query.filter_by(asset_id=asset_id, status='accepted').first()
-        if not auth:
+        if not auth or auth.authorized_target != asset.target:
             return jsonify({'error': 'Authorization required. An administrator must approve this private page before diagnostics can run.'}), 403
+        expires_at = auth.expires_at
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=datetime.UTC)
+        if expires_at <= datetime.datetime.now(datetime.UTC):
+            return jsonify({'error': 'Authorization has expired. Submit a new authorization request.'}), 403
 
+    # Legacy endpoint: returns placeholder scan results; prefer /assets/<id>/* diagnostic routes.
     scan_run = ScanRun(
         asset_id=asset_id,
         user_id=current_user.id,

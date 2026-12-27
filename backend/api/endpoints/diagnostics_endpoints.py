@@ -2,13 +2,11 @@ import datetime
 import ipaddress
 import os
 import sys
-import time
-from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from urllib.parse import urlparse
 
 from config import app, db
-from enpoints.users_endpoints import token_required
+from endpoints.users_endpoints import token_required
 from flask import jsonify, request
 from models import Asset, AuthorizationRequest, ScanRun
 from sqlalchemy.orm.attributes import flag_modified
@@ -41,14 +39,6 @@ from engine.tls_checker import check_tls
 DEFAULT_PORT_SCAN_PORTS = [22, 80, 443, 8080]
 DEFAULT_HOST_CHECK_PORTS = [80, 443, 22, 8080]
 MAX_SCAN_NAME_LENGTH = 120
-FULL_SCAN_MODULES = (
-    "port_scan",
-    "host_check",
-    "dns_lookup",
-    "http_check",
-    "tls_check",
-    "host_discovery",
-)
 
 
 def _validate_scan_name(raw_name) -> str | None:
@@ -91,6 +81,79 @@ def _build_http_url(raw_target: str) -> str:
         return cleaned
 
     return f'https://{cleaned}/'
+
+
+def _normalize_url_host(hostname: str) -> str:
+    """Normalize a hostname or IP literal for origin comparison."""
+    cleaned = hostname.strip().rstrip('.').lower()
+    try:
+        return str(ipaddress.ip_address(cleaned))
+    except ValueError:
+        return cleaned
+
+
+def _validate_http_url_override(raw_url: Any, asset_target: str) -> str:
+    """Ensure an optional HTTP URL override stays bound to the asset's target."""
+    if raw_url is None:
+        return _build_http_url(asset_target)
+    if not isinstance(raw_url, str) or not raw_url.strip():
+        raise ValueError('URL override must be a non-empty string.')
+
+    override_url = _build_http_url(raw_url)
+    parsed_override = urlparse(override_url)
+    if parsed_override.username is not None or parsed_override.password is not None:
+        raise ValueError('URL override must not contain embedded credentials.')
+
+    override_scheme = parsed_override.scheme.lower()
+    override_host = _normalize_url_host(parsed_override.hostname or '')
+    override_port = parsed_override.port or (80 if override_scheme == 'http' else 443)
+
+    asset_cleaned = asset_target.strip()
+    asset_url = _build_http_url(asset_cleaned)
+    parsed_asset = urlparse(asset_url)
+    asset_scheme = parsed_asset.scheme.lower()
+    asset_host = _normalize_url_host(parsed_asset.hostname or '')
+    asset_port = parsed_asset.port or (80 if asset_scheme == 'http' else 443)
+
+    if override_host != asset_host:
+        raise ValueError('URL override hostname must match the asset target.')
+
+    if '://' in asset_cleaned:
+        if override_scheme != asset_scheme or override_port != asset_port:
+            raise ValueError('URL override scheme and port must match the asset target.')
+    else:
+        default_port = 80 if override_scheme == 'http' else 443
+        if override_port != default_port:
+            raise ValueError(
+                f'URL override port must be the default port ({default_port}) for {override_scheme}.'
+            )
+
+    return override_url
+
+
+def _validate_discovery_network_override(override_network: Any, asset_target: str) -> str:
+    """Ensure an optional discovery network override matches or is a subnet of asset.target."""
+    if override_network is None:
+        return asset_target
+    if not isinstance(override_network, str) or not override_network.strip():
+        raise ValueError('Network override must be a non-empty IPv4 CIDR string.')
+
+    cleaned_override = override_network.strip()
+    if '/' not in cleaned_override:
+        raise ValueError('Network override must include a CIDR prefix length.')
+
+    requested_net = ipaddress.ip_network(cleaned_override, strict=False)
+    asset_net = ipaddress.ip_network(asset_target.strip(), strict=False)
+    if not (
+        isinstance(requested_net, ipaddress.IPv4Network)
+        and isinstance(asset_net, ipaddress.IPv4Network)
+    ):
+        raise ValueError('Only IPv4 networks are supported for host discovery overrides.')
+
+    if not requested_net.subnet_of(asset_net):
+        raise ValueError('Network override must match or be a subnet of the asset target.')
+
+    return str(requested_net)
 
 
 def _authorize_asset_scan(current_user, asset: Asset):
@@ -196,9 +259,11 @@ def run_asset_port_scan(current_user, asset_id: int):
         )
         if public_auth_error:
             return public_auth_error
+        validated_ports = _validate_ports(ports)
+        _validate_public_ports(validated_ports, is_public)
         scan_result = scan_ports(
             scannable_target,
-            ports,
+            validated_ports,
             timeout=timeout,
             max_workers=max_workers,
             allow_public=is_public,
@@ -384,7 +449,7 @@ def run_asset_http_check(current_user, asset_id: int):
 
     try:
         scan_name = _validate_scan_name(data.get('scan_name'))
-        target_url = _build_http_url(data.get('url') or asset.target)
+        target_url = _validate_http_url_override(data.get('url'), asset.target)
         check_result = check_http(target_url, timeout=timeout)
     except (TypeError, ValueError) as exc:
         return jsonify({'error': str(exc)}), 400
@@ -437,7 +502,23 @@ def run_asset_tls_check(current_user, asset_id: int):
     try:
         scan_name = _validate_scan_name(data.get('scan_name'))
         hostname = _extract_scannable_target(asset.target)
-        check_result = check_tls(hostname, port=port, timeout=timeout)
+        is_public, public_auth_error = _authorize_public_target_scan(
+            current_user,
+            asset,
+            hostname,
+        )
+        if public_auth_error:
+            return public_auth_error
+        validated_port = _validate_ports([port])[0]
+        _validate_public_ports([validated_port], is_public)
+        check_result = check_tls(
+            hostname,
+            port=validated_port,
+            timeout=timeout,
+            allow_public=is_public,
+        )
+    except PublicTargetNotAllowed as exc:
+        return jsonify({'error': str(exc)}), 403
     except (TypeError, ValueError) as exc:
         return jsonify({'error': str(exc)}), 400
 
@@ -469,7 +550,7 @@ def run_asset_tls_check(current_user, asset_id: int):
 @app.route('/assets/<int:asset_id>/host_discovery', methods=['POST'])
 @token_required
 def run_asset_host_discovery(current_user, asset_id: int):
-    """Discover live hosts on a local IPv4 subnet using backend.engine.discovery."""
+    """Discover hosts for a page/domain via DNS, or scan a local IPv4 CIDR subnet via ARP."""
     asset = db.session.get(Asset, asset_id)
     if not asset:
         return jsonify({'error': 'Asset not found.'}), 404
@@ -484,26 +565,33 @@ def run_asset_host_discovery(current_user, asset_id: int):
     data = raw_data if isinstance(raw_data, dict) else {}
 
     timeout = data.get('timeout', 2.0)
-
-    try:
-        from engine.discovery import discover_hosts
-    except ImportError:
-        return (
-            jsonify(
-                {
-                    'error': (
-                        'Host discovery is unavailable because the Scapy library is not '
-                        'installed on the server.'
-                    )
-                }
-            ),
-            503,
-        )
+    raw_network = data.get('network')
+    asset_is_cidr = '://' not in asset.target.strip() and '/' in asset.target.strip()
 
     try:
         scan_name = _validate_scan_name(data.get('scan_name'))
-        network = data.get('network') or asset.target
-        discovery_result = discover_hosts(network, timeout=timeout)
+        if raw_network is not None or asset_is_cidr:
+            try:
+                from engine.discovery import discover_hosts
+            except ImportError:
+                return (
+                    jsonify(
+                        {
+                            'error': (
+                                'Host discovery is unavailable because the Scapy library is not '
+                                'installed on the server.'
+                            )
+                        }
+                    ),
+                    503,
+                )
+            network = _validate_discovery_network_override(raw_network, asset.target)
+            discovery_result = discover_hosts(network, timeout=timeout)
+        else:
+            from engine.discovery import discover_page_hosts
+
+            scannable_target = _extract_scannable_target(asset.target)
+            discovery_result = discover_page_hosts(scannable_target, timeout=timeout)
     except (TypeError, ValueError) as exc:
         return jsonify({'error': str(exc)}), 400
 
@@ -553,9 +641,21 @@ def run_asset_full_scan(current_user, asset_id: int):
     probe_ports = data.get('probe_ports', DEFAULT_HOST_CHECK_PORTS)
     tls_port = data.get('tls_port', 443)
     url = data.get('url')
-    network = data.get('network')
     timeout = data.get('timeout', 3.0)
     max_workers = data.get('max_workers', 20)
+
+    if data.get('network') is not None:
+        return (
+            jsonify(
+                {
+                    'error': (
+                        'Local subnet scans are not included in full page scan; '
+                        'use /host_discovery instead.'
+                    )
+                }
+            ),
+            400,
+        )
 
     try:
         scan_name = _validate_scan_name(data.get('scan_name'))
@@ -569,18 +669,22 @@ def run_asset_full_scan(current_user, asset_id: int):
             return public_auth_error
         validated_ports = _validate_ports(ports)
         validated_probe_ports = _validate_ports(probe_ports)
+        validated_tls_port = _validate_ports([tls_port])[0]
         _validate_public_ports(validated_ports, is_public)
         _validate_public_ports(validated_probe_ports, is_public)
+        _validate_public_ports([validated_tls_port], is_public)
         full_result = run_full_scan(
             asset.target,
             ports=validated_ports,
             probe_ports=validated_probe_ports,
-            tls_port=tls_port,
+            tls_port=validated_tls_port,
             url=url,
-            network=network,
             timeout=timeout,
             max_workers=max_workers,
+            allow_public=is_public,
         )
+    except PublicTargetNotAllowed as exc:
+        return jsonify({'error': str(exc)}), 403
     except (TypeError, ValueError) as exc:
         return jsonify({'error': str(exc)}), 400
 

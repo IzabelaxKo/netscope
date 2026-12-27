@@ -75,25 +75,40 @@ def create_user():
     return jsonify(user.to_json()), 201
 
 @app.route('/users', methods=['GET'])
-def get_users():
+@token_required
+def get_users(current_user):
+    if current_user.role != 'admin':
+        return jsonify({'error': 'Administrator access is required.'}), 403
     users = User.query.all()
     return jsonify([user.to_json() for user in users]), 200
 
 @app.route('/users/<int:user_id>', methods=['GET'])
-def get_user(user_id):
-    user = User.query.get_or_404(user_id)
+@token_required
+def get_user(current_user, user_id):
+    if current_user.role != 'admin' and current_user.id != user_id:
+        return jsonify({'error': 'You do not have permission to view this user.'}), 403
+    user = db.session.get(User, user_id)
+    if not user:
+        return jsonify({'error': 'User not found.'}), 404
     return jsonify(user.to_json()), 200
 
 @app.route('/users/<int:user_id>', methods=['DELETE'])
-def delete_user(user_id):
-    user = User.query.get_or_404(user_id)
+@token_required
+def delete_user(current_user, user_id):
+    if current_user.role != 'admin':
+        return jsonify({'error': 'Administrator access is required.'}), 403
+    user = db.session.get(User, user_id)
+    if not user:
+        return jsonify({'error': 'User not found.'}), 404
     db.session.delete(user)
     db.session.commit()
     return jsonify({'message': 'User deleted'}), 200
 
 @app.route('/login_user', methods=['POST'])
 def login_user():
-    data = request.get_json()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'A JSON object is required'}), 400
     email = data.get('email')
     password = data.get('password')
 

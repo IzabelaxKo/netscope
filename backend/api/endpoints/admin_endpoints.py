@@ -4,7 +4,7 @@ from functools import wraps
 from config import app, db
 from flask import jsonify, request
 from models import Asset, AuthorizationRequest, ScanRun, User
-from enpoints.users_endpoints import token_required
+from endpoints.users_endpoints import token_required
 
 
 def admin_required(f):
@@ -34,18 +34,50 @@ def admin_get_users():
 @app.route('/admin/users/<int:user_id>', methods=['DELETE'])
 @admin_required
 def admin_delete_user(user_id):
-    user = User.query.get_or_404(user_id)
+    user = db.session.get(User, user_id)
+    if not user:
+        return jsonify({'error': 'User not found.'}), 404
     db.session.delete(user)
     db.session.commit()
     return jsonify({'message': 'User deleted'}), 200
 
+_ALLOWED_USER_EDIT_FIELDS = frozenset({'email', 'role'})
+_ALLOWED_ASSET_EDIT_FIELDS = frozenset({'name', 'target', 'asset_type', 'user_id'})
+_ALLOWED_ROLES = frozenset({'user', 'admin'})
+
+
 @app.route('/admin/user_edit/<int:user_id>', methods=['POST'])
 @admin_required
 def admin_edit_user(user_id):
-    user = User.query.get_or_404(user_id)
-    data = request.get_json()
-    for key, value in data.items():
-        setattr(user, key, value)
+    user = db.session.get(User, user_id)
+    if not user:
+        return jsonify({'error': 'User not found.'}), 404
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'A JSON object is required.'}), 400
+
+    disallowed = sorted(set(data.keys()) - _ALLOWED_USER_EDIT_FIELDS)
+    if disallowed:
+        return jsonify({'error': f"Disallowed fields: {', '.join(disallowed)}"}), 400
+
+    if 'email' in data:
+        email = data['email']
+        if (
+            not isinstance(email, str)
+            or not email.strip()
+            or len(email.strip()) > 120
+            or email.strip().count('@') != 1
+            or any(c.isspace() for c in email.strip())
+        ):
+            return jsonify({'error': 'A valid email address is required.'}), 400
+        user.email = email.strip()
+
+    if 'role' in data:
+        role = data['role']
+        if role not in _ALLOWED_ROLES:
+            return jsonify({'error': "role must be either 'user' or 'admin'."}), 400
+        user.role = role
+
     db.session.commit()
     return jsonify({'message': 'User updated'}), 200
 
@@ -60,7 +92,9 @@ def admin_get_assets():
 @app.route('/admin/assets/<int:asset_id>', methods=['DELETE'])
 @admin_required
 def admin_delete_asset(asset_id):
-    asset = Asset.query.get_or_404(asset_id)
+    asset = db.session.get(Asset, asset_id)
+    if not asset:
+        return jsonify({'error': 'Asset not found.'}), 404
     db.session.delete(asset)
     db.session.commit()
     return jsonify({'message': 'Asset deleted'}), 200
@@ -68,10 +102,30 @@ def admin_delete_asset(asset_id):
 @app.route('/admin/asset_edit/<int:asset_id>', methods=['POST'])
 @admin_required
 def admin_edit_asset(asset_id):
-    asset = Asset.query.get_or_404(asset_id)
-    data = request.get_json()
-    for key, value in data.items():
-        setattr(asset, key, value)
+    asset = db.session.get(Asset, asset_id)
+    if not asset:
+        return jsonify({'error': 'Asset not found.'}), 404
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'A JSON object is required.'}), 400
+
+    disallowed = sorted(set(data.keys()) - _ALLOWED_ASSET_EDIT_FIELDS)
+    if disallowed:
+        return jsonify({'error': f"Disallowed fields: {', '.join(disallowed)}"}), 400
+
+    for key in ('name', 'target', 'asset_type'):
+        if key in data:
+            value = data[key]
+            if not isinstance(value, str) or not value.strip():
+                return jsonify({'error': f'{key} must be a non-empty string.'}), 400
+            setattr(asset, key, value.strip())
+
+    if 'user_id' in data:
+        new_user_id = data['user_id']
+        if isinstance(new_user_id, bool) or not isinstance(new_user_id, int) or new_user_id < 1:
+            return jsonify({'error': 'user_id must be a positive integer.'}), 400
+        asset.user_id = new_user_id
+
     db.session.commit()
     return jsonify({'message': 'Asset updated'}), 200
 
@@ -85,7 +139,9 @@ def admin_get_authorization_requests():
 @app.route('/admin/authorization_requests/<int:request_id>', methods=['POST'])
 @admin_required
 def admin_update_authorization_request(request_id):
-    auth_request = AuthorizationRequest.query.get_or_404(request_id)
+    auth_request = db.session.get(AuthorizationRequest, request_id)
+    if not auth_request:
+        return jsonify({'error': 'Authorization request not found.'}), 404
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify({'error': 'A JSON object is required.'}), 400

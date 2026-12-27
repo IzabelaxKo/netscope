@@ -9,11 +9,11 @@ if current_dir not in sys.path:
     sys.path.insert(0, current_dir)
 
 from config import app, db
-from enpoints.admin_endpoints import *
-from enpoints.assets_endpoints import *
-from enpoints.diagnostics_endpoints import *
-from enpoints.user_endpoints import *
-from enpoints.users_endpoints import *
+from endpoints.admin_endpoints import *
+from endpoints.assets_endpoints import *
+from endpoints.diagnostics_endpoints import *
+from endpoints.user_endpoints import *
+from endpoints.users_endpoints import *
 
 if __name__ == '__main__':
     with app.app_context():
@@ -30,4 +30,5 @@ if __name__ == '__main__':
                         'ADD COLUMN authorized_target VARCHAR(120)'
                     )
                 )
-    app.run(debug=True)
+    debug_enabled = os.environ.get('FLASK_DEBUG', '').lower() in ('1', 'true', 'yes')
+    app.run(debug=debug_enabled)

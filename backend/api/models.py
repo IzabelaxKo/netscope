@@ -1,5 +1,5 @@
 from config import db
-from sqlalchemy import Column, Integer, String
+from sqlalchemy import Column, Integer, String, UniqueConstraint
 
 
 class User(db.Model):
@@ -10,6 +10,9 @@ class User(db.Model):
     passw_hash = Column(String(128), nullable=False)
     role = Column(String(20), nullable=False, default='user')
     created_at = Column(db.DateTime, default=db.func.current_timestamp())
+
+    assets = db.relationship('Asset', backref='owner', cascade='all, delete-orphan')
+    scan_runs = db.relationship('ScanRun', backref='user', cascade='all, delete-orphan')
 
     def __repr__(self):
         return f'<User {self.email}>'
@@ -23,13 +26,21 @@ class User(db.Model):
 
 class Asset(db.Model):
     __tablename__ = 'assets'
+    __table_args__ = (UniqueConstraint('user_id', 'name', name='uq_assets_user_name'),)
 
     id = Column(Integer, primary_key=True)
     user_id = Column(Integer, db.ForeignKey('users.id'), nullable=False)
-    name = Column(String(120), unique=True, nullable=False)
+    name = Column(String(120), nullable=False)
     target = Column(String(120), nullable=False)
     asset_type = Column(String(50), nullable=False)
     created_at = Column(db.DateTime, default=db.func.current_timestamp())
+
+    authorization_requests = db.relationship(
+        'AuthorizationRequest',
+        backref='asset',
+        cascade='all, delete-orphan',
+    )
+    scan_runs = db.relationship('ScanRun', backref='asset', cascade='all, delete-orphan')
 
     def __repr__(self):
         return f'<Asset {self.name}>'

@@ -1,4 +1,4 @@
-"""Tests for backend/api/enpoints/diagnostics_endpoints.py."""
+"""Tests for backend/api/endpoints/diagnostics_endpoints.py."""
 
 from __future__ import annotations
 
@@ -28,16 +28,18 @@ def _in_memory_init_app(self, app, *args, **kwargs):
 
 
 flask_sqlalchemy.SQLAlchemy.init_app = _in_memory_init_app
+os.environ.setdefault("SECRET_KEY", "test-secret-key-at-least-32-bytes-long")
 try:
     import config  # noqa: E402
 finally:
     flask_sqlalchemy.SQLAlchemy.init_app = _ORIG_INIT_APP
 
 import models  # noqa: E402
-import enpoints.users_endpoints  # noqa: E402, F401
-import enpoints.user_endpoints  # noqa: E402, F401
-import enpoints.admin_endpoints  # noqa: E402, F401
-import enpoints.diagnostics_endpoints  # noqa: E402, F401
+import endpoints.users_endpoints  # noqa: E402, F401
+import endpoints.assets_endpoints  # noqa: E402, F401
+import endpoints.user_endpoints  # noqa: E402, F401
+import endpoints.admin_endpoints  # noqa: E402, F401
+import endpoints.diagnostics_endpoints  # noqa: E402, F401
 
 
 def _start_tcp_server() -> tuple[socket.socket, int, threading.Event, threading.Thread]:
@@ -235,7 +237,7 @@ def test_public_port_scan_requires_admin_approval_for_owned_target(
         }
 
     monkeypatch.setattr(
-        enpoints.diagnostics_endpoints,
+        endpoints.diagnostics_endpoints,
         "scan_ports",
         fake_port_scan,
     )
@@ -326,7 +328,7 @@ def test_public_port_scan_requires_admin_approval_for_owned_target(
         }
 
     monkeypatch.setattr(
-        enpoints.diagnostics_endpoints,
+        endpoints.diagnostics_endpoints,
         "run_full_scan",
         fake_full_scan,
     )
@@ -403,3 +405,361 @@ def test_invalid_scan_parameters_return_400(client_and_data) -> None:
         json={"ports": [80], "timeout": 10.0},
     )
     assert bad_timeout.status_code == 400
+
+
+def test_public_tls_check_requires_admin_approval_and_limits_ports(
+    client_and_data,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Public /tls_check requires admin approval, limits ports, and forwards allow_public=True."""
+    client = client_and_data["client"]
+    user_headers = {"Authorization": f"Bearer {client_and_data['user_token']}"}
+    admin_headers = {"Authorization": f"Bearer {client_and_data['admin_token']}"}
+
+    with config.app.app_context():
+        asset = models.Asset(
+            user_id=client_and_data["user"].id,
+            name="TLS Public Target",
+            target="93.184.216.34",
+            asset_type="domain",
+        )
+        config.db.session.add(asset)
+        config.db.session.commit()
+        asset_id = asset.id
+
+    def _fake_check_tls(hostname, port=443, timeout=5.0, *, allow_public=False):
+        assert hostname == "93.184.216.34"
+        assert port == 443
+        assert allow_public is True
+        return {
+            "hostname": hostname,
+            "port": port,
+            "valid": True,
+            "issuer": {},
+            "subject": {},
+            "san": [],
+            "expires_at": None,
+            "days_until_expiry": None,
+            "tls_version": "TLSv1.3",
+            "response_time_ms": 1.0,
+            "error": None,
+        }
+
+    monkeypatch.setattr(endpoints.diagnostics_endpoints, "check_tls", _fake_check_tls)
+
+    denied = client.post(f"/assets/{asset_id}/tls_check", headers=user_headers, json={"port": 443})
+    assert denied.status_code == 403
+
+    req = client.post(
+        "/user/authorization_requests",
+        headers=user_headers,
+        json={"asset_id": asset_id, "expires_in_days": 30},
+    )
+    assert req.status_code == 201
+    auth_id = req.get_json()["id"]
+
+    accepted = client.post(
+        f"/admin/authorization_requests/{auth_id}",
+        headers=admin_headers,
+        json={"status": "accepted"},
+    )
+    assert accepted.status_code == 200
+
+    disallowed_port = client.post(
+        f"/assets/{asset_id}/tls_check",
+        headers=user_headers,
+        json={"port": 8443},
+    )
+    assert disallowed_port.status_code == 400
+
+    allowed = client.post(
+        f"/assets/{asset_id}/tls_check",
+        headers=user_headers,
+        json={"port": 443},
+    )
+    assert allowed.status_code == 200
+    assert allowed.get_json()["result"]["valid"] is True
+
+
+def test_http_check_and_host_discovery_reject_target_overrides(
+    client_and_data,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Mismatched url and network overrides must return HTTP 400."""
+    client = client_and_data["client"]
+    user_headers = {"Authorization": f"Bearer {client_and_data['user_token']}"}
+
+    with config.app.app_context():
+        web_asset = models.Asset(
+            user_id=client_and_data["user"].id,
+            name="Web Asset",
+            target="https://example.com/home",
+            asset_type="website",
+        )
+        bare_asset = models.Asset(
+            user_id=client_and_data["user"].id,
+            name="Bare Domain Asset",
+            target="example.com",
+            asset_type="domain",
+        )
+        lan_asset = models.Asset(
+            user_id=client_and_data["user"].id,
+            name="LAN Subnet Asset",
+            target="192.168.1.0/24",
+            asset_type="network",
+        )
+        config.db.session.add_all([web_asset, bare_asset, lan_asset])
+        config.db.session.commit()
+        web_id = web_asset.id
+        bare_id = bare_asset.id
+        lan_id = lan_asset.id
+
+    def _fake_http(url, timeout=5.0):
+        return {
+            "url": url,
+            "final_url": url,
+            "status_code": 200,
+            "response_time_ms": 1.0,
+            "headers": {},
+            "content_type": None,
+            "redirects": [],
+            "error": None,
+        }
+
+    def _fake_discover(network, timeout=2.0):
+        return {
+            "network": network,
+            "hosts": [],
+            "summary": {"discovered": 0, "scanned_hosts": 0},
+            "total_duration_ms": 1.0,
+            "error": None,
+        }
+
+    import engine.discovery
+
+    monkeypatch.setattr(endpoints.diagnostics_endpoints, "check_http", _fake_http)
+    monkeypatch.setattr(engine.discovery, "discover_hosts", _fake_discover)
+
+    # HTTP overrides on URL asset
+    assert (
+        client.post(
+            f"/assets/{web_id}/http_check",
+            headers=user_headers,
+            json={"url": "https://evil.com/home"},
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            f"/assets/{web_id}/http_check",
+            headers=user_headers,
+            json={"url": "http://example.com/home"},
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            f"/assets/{web_id}/http_check",
+            headers=user_headers,
+            json={"url": "https://example.com:8443/home"},
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            f"/assets/{web_id}/http_check",
+            headers=user_headers,
+            json={"url": "https://example.com/api"},
+        ).status_code
+        == 200
+    )
+
+    # HTTP overrides on bare hostname asset
+    assert (
+        client.post(
+            f"/assets/{bare_id}/http_check",
+            headers=user_headers,
+            json={"url": "https://example.com:8443/"},
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            f"/assets/{bare_id}/http_check",
+            headers=user_headers,
+            json={"url": "http://example.com/health"},
+        ).status_code
+        == 200
+    )
+
+    # Network overrides on subnet asset
+    assert (
+        client.post(
+            f"/assets/{lan_id}/host_discovery",
+            headers=user_headers,
+            json={"network": "10.0.0.0/24"},
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            f"/assets/{lan_id}/host_discovery",
+            headers=user_headers,
+            json={"network": "192.168.0.0/23"},
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            f"/assets/{lan_id}/host_discovery",
+            headers=user_headers,
+            json={"network": "192.168.1.0/28"},
+        ).status_code
+        == 200
+    )
+
+
+def test_legacy_endpoints_enforce_auth_allowlists_and_auth_expiry(client_and_data) -> None:
+    """Legacy API routes require auth/roles, block mass assignment, and check auth expiry/target."""
+    client = client_and_data["client"]
+    user_headers = {"Authorization": f"Bearer {client_and_data['user_token']}"}
+    other_headers = {"Authorization": f"Bearer {client_and_data['other_token']}"}
+    admin_headers = {"Authorization": f"Bearer {client_and_data['admin_token']}"}
+    user_id = client_and_data["user"].id
+    asset_id = client_and_data["public_asset_id"]
+    private_asset_id = client_and_data["private_asset_id"]
+
+    # Unauthenticated access blocked
+    assert client.get("/users").status_code == 401
+    assert client.get(f"/users/{user_id}").status_code == 401
+    assert client.delete(f"/users/{user_id}").status_code == 401
+    assert client.get("/assets").status_code == 401
+    assert client.post("/assets", json={"name": "X", "target": "127.0.0.1", "asset_type": "server"}).status_code == 401
+    assert client.delete(f"/assets/{asset_id}").status_code == 401
+
+    # Non-admin access blocked on admin routes & foreign resources
+    assert client.get("/users", headers=user_headers).status_code == 403
+    assert client.get(f"/users/{user_id}", headers=other_headers).status_code == 403
+    assert client.delete(f"/users/{user_id}", headers=other_headers).status_code == 403
+    assert client.get("/assets", headers=user_headers).status_code == 403
+    assert client.get(f"/assets/{user_id}", headers=other_headers).status_code == 403
+    assert client.post(f"/asset_edit/{asset_id}", headers=other_headers, json={"name": "Hijack"}).status_code == 403
+    assert client.delete(f"/assets/{asset_id}", headers=other_headers).status_code == 403
+
+    # Self and admin access allowed
+    assert client.get(f"/users/{user_id}", headers=user_headers).status_code == 200
+    assert client.get("/users", headers=admin_headers).status_code == 200
+    assert client.get("/assets", headers=admin_headers).status_code == 200
+
+    # Mass assignment blocked even for admins
+    assert (
+        client.post(
+            f"/admin/user_edit/{user_id}",
+            headers=admin_headers,
+            json={"passw_hash": "evil"},
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            f"/admin/user_edit/{user_id}",
+            headers=admin_headers,
+            json={"role": "superadmin"},
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            f"/admin/asset_edit/{asset_id}",
+            headers=admin_headers,
+            json={"id": 999},
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            f"/admin/user_edit/{user_id}",
+            headers=admin_headers,
+            json={"email": "updated@example.com"},
+        ).status_code
+        == 200
+    )
+
+    # POST /user/scan_runs enforces authorized_target and expires_at
+    with config.app.app_context():
+        expired_auth = models.AuthorizationRequest(
+            asset_id=private_asset_id,
+            document_path="proof.txt",
+            authorized_target="127.0.0.1",
+            status="accepted",
+            expires_at=datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=1),
+        )
+        config.db.session.add(expired_auth)
+        config.db.session.commit()
+
+    assert (
+        client.post(
+            "/user/scan_runs",
+            headers=user_headers,
+            json={"asset_id": private_asset_id},
+        ).status_code
+        == 403
+    )
+
+
+def test_host_discovery_without_network_runs_page_discovery(
+    client_and_data,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """POST /assets/<id>/host_discovery works on a web page without a CIDR subnet."""
+    client = client_and_data["client"]
+    user_headers = {"Authorization": f"Bearer {client_and_data['user_token']}"}
+
+    with config.app.app_context():
+        page_asset = models.Asset(
+            user_id=client_and_data["user"].id,
+            name="Example Web Page",
+            target="https://example.com/app",
+            asset_type="website",
+        )
+        config.db.session.add(page_asset)
+        config.db.session.commit()
+        page_id = page_asset.id
+
+    import engine.discovery
+
+    seen: dict = {}
+
+    def _fake_page_discovery(target: str, timeout: float = 2.0):
+        seen["target"] = target
+        seen["timeout"] = timeout
+        return {
+            "network": target,
+            "hosts": [{"ip": "93.184.216.34", "mac": None, "hostname": target}],
+            "summary": {"discovered": 1, "scanned_hosts": 11},
+            "total_duration_ms": 12.0,
+            "error": None,
+        }
+
+    monkeypatch.setattr(engine.discovery, "discover_page_hosts", _fake_page_discovery)
+
+    res = client.post(
+        f"/assets/{page_id}/host_discovery",
+        headers=user_headers,
+        json={"timeout": 2.0},
+    )
+    assert res.status_code == 200
+    payload = res.get_json()
+    assert seen == {"target": "example.com", "timeout": 2.0}
+    assert payload["result"]["network"] == "example.com"
+    assert payload["result"]["hosts"] == [
+        {"ip": "93.184.216.34", "mac": None, "hostname": "example.com"}
+    ]
+
+    # Explicit network override on a page asset is still rejected with 400
+    override = client.post(
+        f"/assets/{page_id}/host_discovery",
+        headers=user_headers,
+        json={"network": "192.168.1.0/24"},
+    )
+    assert override.status_code == 400
