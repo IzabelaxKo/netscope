@@ -3,38 +3,38 @@
 from __future__ import annotations
 
 import ipaddress
-from pathlib import Path
-import sys
 import time
 from collections.abc import Iterable
 from typing import Any
 from urllib.parse import urlparse
 
-_ENGINE_DIR = str(Path(__file__).resolve().parent)
-if _ENGINE_DIR not in sys.path:
-    sys.path.insert(0, _ENGINE_DIR)
-
 try:
     from .dns_lookup import lookup_dns, lookup_ptr
     from .host_checker import HostChecker
-    from .http_checker import check_http
+    from .http_checker import SSRFError, check_http
     from .port_scanner import (
+        PUBLIC_SCAN_PORTS,
+        PublicTargetNotAllowed,
         _validate_max_workers,
         _validate_ports,
         _validate_target,
         _validate_timeout,
+        resolve_target_address,
         scan_ports,
     )
     from .tls_checker import check_tls
 except ImportError:  # pragma: no cover - fallback when backend/engine is on sys.path
     from dns_lookup import lookup_dns, lookup_ptr
     from host_checker import HostChecker
-    from http_checker import check_http
+    from http_checker import SSRFError, check_http
     from port_scanner import (
+        PUBLIC_SCAN_PORTS,
+        PublicTargetNotAllowed,
         _validate_max_workers,
         _validate_ports,
         _validate_target,
         _validate_timeout,
+        resolve_target_address,
         scan_ports,
     )
     from tls_checker import check_tls
@@ -96,10 +96,13 @@ def _run_host_check(
     host: str,
     probe_ports: list[int],
     timeout: float,
+    *,
+    allow_public: bool = False,
 ) -> dict[str, Any]:
-    """Execute HostChecker and wrap result as JSON-serializable dict."""
+    """Execute HostChecker against a validated, IP-pinned target and wrap result."""
+    connect_target = resolve_target_address(host, allow_public=allow_public)
     checker = HostChecker(ports=probe_ports)
-    is_online, elapsed_seconds = checker.check_host_availability(host, timeout=timeout)
+    is_online, elapsed_seconds = checker.check_host_availability(connect_target, timeout=timeout)
     return {
         "target": host,
         "online": bool(is_online),
@@ -111,25 +114,6 @@ def _run_host_check(
     }
 
 
-def _run_discovery(network: str | None, timeout: float) -> dict[str, Any]:
-    """Execute ARP host discovery when a subnet is supplied, skipping otherwise."""
-    if not network or not str(network).strip():
-        return _skipped("No local IPv4 CIDR subnet provided for ARP discovery.")
-
-    try:
-        try:
-            from .discovery import discover_hosts
-        except ImportError:
-            from discovery import discover_hosts
-    except ImportError:
-        return _skipped("Host discovery unavailable because Scapy is not installed.")
-
-    try:
-        return discover_hosts(str(network).strip(), timeout=timeout)
-    except ValueError as exc:
-        return _skipped(str(exc))
-
-
 def run_full_scan(
     target: str,
     *,
@@ -137,24 +121,24 @@ def run_full_scan(
     probe_ports: Iterable[int] = DEFAULT_HOST_PROBE_PORTS,
     tls_port: int = DEFAULT_TLS_PORT,
     url: str | None = None,
-    network: str | None = None,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
     max_workers: int = DEFAULT_MAX_WORKERS,
+    allow_public: bool = False,
 ) -> dict[str, Any]:
-    """Run all applicable diagnostic modules against a target and combine results.
+    """Run single-host page diagnostic modules against a target and combine results.
 
-    Modules combined:
+    Modules combined (local ARP subnet scans are excluded):
     - host_check (HostChecker)
     - port_scan (scan_ports)
     - dns_lookup (lookup_dns)
     - ptr_lookup (lookup_ptr)
     - http_check (check_http)
     - tls_check (check_tls)
-    - host_discovery (discover_hosts)
 
     Raises:
-        ValueError: If target, ports, probe_ports, tls_port, timeout, or
-            max_workers are invalid.
+        PublicTargetNotAllowed: If target resolves publicly without allow_public=True.
+        ValueError: If target, url, ports, probe_ports, tls_port, timeout, or
+            max_workers are invalid, or if target is a CIDR subnet.
     """
     validated_ports = _validate_ports(ports)
     validated_probe_ports = _validate_ports(probe_ports)
@@ -162,58 +146,92 @@ def run_full_scan(
     validated_timeout = _validate_timeout(timeout)
     validated_workers = _validate_max_workers(max_workers)
 
-    host, ip_obj, explicit_url, cidr_network = _parse_target_input(target)
-    effective_network = network.strip() if isinstance(network, str) and network.strip() else cidr_network
+    if allow_public and validated_tls_port not in PUBLIC_SCAN_PORTS:
+        raise ValueError(
+            "Public scans are limited to TCP ports 22, 80, 443, and 8080."
+        )
+
+    host, ip_obj, explicit_url, _cidr_network = _parse_target_input(target)
+    if host is None:
+        raise ValueError(
+            "Full page scan does not support CIDR subnets; use host discovery for local subnets."
+        )
+
+    explicit_url_provided = url is not None
+    if explicit_url_provided:
+        if not isinstance(url, str) or not url.strip():
+            raise ValueError("Explicit URL must be a non-empty string.")
+        cleaned_explicit_url = url.strip()
+    else:
+        cleaned_explicit_url = None
+
     scan_start = time.perf_counter()
 
     modules: dict[str, dict[str, Any]] = {}
 
-    if host is None:
-        cidr_reason = "Target is a CIDR subnet; single-host checks skipped."
-        modules["host_check"] = _skipped(cidr_reason)
-        modules["port_scan"] = _skipped(cidr_reason)
-        modules["dns_lookup"] = _skipped(cidr_reason)
-        modules["ptr_lookup"] = _skipped(cidr_reason)
-        modules["http_check"] = _skipped(cidr_reason)
-        modules["tls_check"] = _skipped(cidr_reason)
-    else:
-        modules["host_check"] = _run_host_check(host, validated_probe_ports, validated_timeout)
-
-        try:
-            modules["port_scan"] = scan_ports(
-                host,
-                validated_ports,
-                timeout=validated_timeout,
-                max_workers=validated_workers,
-            )
-        except ValueError as exc:
-            modules["port_scan"] = _skipped(str(exc))
-
-        if ip_obj is None:
-            dns_res = lookup_dns(host, timeout=validated_timeout)
-            modules["dns_lookup"] = dns_res
-            resolved_ip = _pick_resolved_ip(dns_res)
-            if resolved_ip:
-                modules["ptr_lookup"] = lookup_ptr(resolved_ip, timeout=validated_timeout)
-            else:
-                modules["ptr_lookup"] = _skipped("No A/AAAA IP resolved for PTR lookup.")
-        else:
-            modules["dns_lookup"] = _skipped("Target is an IP address; forward DNS lookup skipped.")
-            modules["ptr_lookup"] = lookup_ptr(host, timeout=validated_timeout)
-
-        http_target_url = (
-            url.strip()
-            if isinstance(url, str) and url.strip()
-            else explicit_url or f"https://{host}/"
+    try:
+        modules["host_check"] = _run_host_check(
+            host,
+            validated_probe_ports,
+            validated_timeout,
+            allow_public=allow_public,
         )
-        try:
-            modules["http_check"] = check_http(http_target_url, timeout=validated_timeout)
-        except ValueError as exc:
-            modules["http_check"] = _skipped(str(exc))
+    except PublicTargetNotAllowed:
+        raise
+    except ValueError as exc:
+        modules["host_check"] = _skipped(str(exc))
 
-        modules["tls_check"] = check_tls(host, port=validated_tls_port, timeout=validated_timeout)
+    try:
+        modules["port_scan"] = scan_ports(
+            host,
+            validated_ports,
+            timeout=validated_timeout,
+            max_workers=validated_workers,
+            allow_public=allow_public,
+        )
+    except PublicTargetNotAllowed:
+        raise
+    except ValueError as exc:
+        modules["port_scan"] = _skipped(str(exc))
 
-    modules["host_discovery"] = _run_discovery(effective_network, validated_timeout)
+    if ip_obj is None:
+        dns_res = lookup_dns(host, timeout=validated_timeout)
+        modules["dns_lookup"] = dns_res
+        resolved_ip = _pick_resolved_ip(dns_res)
+        if resolved_ip:
+            modules["ptr_lookup"] = lookup_ptr(resolved_ip, timeout=validated_timeout)
+        else:
+            modules["ptr_lookup"] = _skipped("No A/AAAA IP resolved for PTR lookup.")
+    else:
+        modules["dns_lookup"] = _skipped("Target is an IP address; forward DNS lookup skipped.")
+        modules["ptr_lookup"] = lookup_ptr(host, timeout=validated_timeout)
+
+    host_for_url = f"[{host}]" if (ip_obj and ip_obj.version == 6) else host
+    http_target_url = (
+        cleaned_explicit_url
+        if cleaned_explicit_url is not None
+        else explicit_url or f"https://{host_for_url}/"
+    )
+    try:
+        modules["http_check"] = check_http(http_target_url, timeout=validated_timeout)
+    except SSRFError as exc:
+        modules["http_check"] = _skipped(str(exc))
+    except ValueError as exc:
+        if explicit_url_provided:
+            raise
+        modules["http_check"] = _skipped(str(exc))
+
+    try:
+        modules["tls_check"] = check_tls(
+            host,
+            port=validated_tls_port,
+            timeout=validated_timeout,
+            allow_public=allow_public,
+        )
+    except PublicTargetNotAllowed:
+        raise
+    except ValueError as exc:
+        modules["tls_check"] = _skipped(str(exc))
 
     completed_count = 0
     failed_count = 0
@@ -231,7 +249,7 @@ def run_full_scan(
         top_error = "All executed diagnostic modules failed."
 
     return {
-        "target": host or effective_network or target,
+        "target": host,
         "modules": modules,
         "summary": {
             "total_modules": len(modules),

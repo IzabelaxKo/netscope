@@ -16,6 +16,8 @@ _BACKEND_DIR = _REPO_ROOT / "backend"
 if str(_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(_BACKEND_DIR))
 
+from engine import tls_checker  # noqa: E402
+from engine.port_scanner import PublicTargetNotAllowed  # noqa: E402
 from engine.tls_checker import check_tls  # noqa: E402
 
 
@@ -97,12 +99,13 @@ def test_check_tls_returns_valid_certificate_metadata(monkeypatch: pytest.Monkey
             seen_calls["server_hostname"] = server_hostname
             return tls_sock
 
+    monkeypatch.setattr(tls_checker, "resolve_target_address", lambda host, *, allow_public=False: "127.0.0.1")
     monkeypatch.setattr(socket, "create_connection", _fake_create_connection)
     monkeypatch.setattr(ssl, "create_default_context", lambda: _FakeContext())
 
     result = check_tls("Example.COM.", port=8443, timeout=2.5)
 
-    assert seen_calls["address"] == ("example.com", 8443)
+    assert seen_calls["address"] == ("127.0.0.1", 8443)
     assert seen_calls["connect_timeout"] == 2.5
     assert seen_calls["server_hostname"] == "example.com"
     assert raw_sock.timeout_set == 2.5
@@ -133,6 +136,7 @@ def test_check_tls_returns_valid_certificate_metadata(monkeypatch: pytest.Monkey
 def test_check_tls_handles_certificate_verification_error(monkeypatch: pytest.MonkeyPatch) -> None:
     """Certificate verification errors return valid=False and a descriptive error."""
     raw_sock = _FakeRawSocket()
+    monkeypatch.setattr(tls_checker, "resolve_target_address", lambda host, *, allow_public=False: "127.0.0.1")
     monkeypatch.setattr(socket, "create_connection", lambda address, timeout=None: raw_sock)
 
     err = ssl.SSLCertVerificationError(1, "certificate has expired")
@@ -163,6 +167,8 @@ def test_check_tls_handles_timeout_dns_and_connection_errors(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Timeouts, SSL errors, DNS errors, and connection errors are handled cleanly."""
+    monkeypatch.setattr(tls_checker, "resolve_target_address", lambda host, *, allow_public=False: "127.0.0.1")
+
     def _raise_timeout(address, timeout=None):
         raise TimeoutError("timed out")
 
@@ -171,13 +177,17 @@ def test_check_tls_handles_timeout_dns_and_connection_errors(
     assert timeout_res["valid"] is False
     assert "timed out" in timeout_res["error"]
 
-    def _raise_gaierror(address, timeout=None):
-        raise socket.gaierror("Name or service not known")
+    def _raise_gaierror(host, *, allow_public=False):
+        raise ValueError("Target hostname could not be resolved.") from socket.gaierror(
+            "Name or service not known"
+        )
 
-    monkeypatch.setattr(socket, "create_connection", _raise_gaierror)
+    monkeypatch.setattr(tls_checker, "resolve_target_address", _raise_gaierror)
     dns_res = check_tls("missing.example")
     assert dns_res["valid"] is False
     assert "DNS resolution failed" in dns_res["error"]
+
+    monkeypatch.setattr(tls_checker, "resolve_target_address", lambda host, *, allow_public=False: "127.0.0.1")
 
     def _raise_refused(address, timeout=None):
         raise ConnectionRefusedError("Connection refused")
@@ -188,6 +198,7 @@ def test_check_tls_handles_timeout_dns_and_connection_errors(
     assert "TLS connection failed" in conn_res["error"]
 
     raw_sock = _FakeRawSocket()
+    monkeypatch.setattr(tls_checker, "resolve_target_address", lambda host, *, allow_public=False: "127.0.0.1")
     monkeypatch.setattr(socket, "create_connection", lambda address, timeout=None: raw_sock)
 
     class _SSLErrorContext:
@@ -219,3 +230,46 @@ def test_check_tls_rejects_invalid_timeout(bad_timeout) -> None:
     """Invalid timeouts raise ValueError."""
     with pytest.raises(ValueError):
         check_tls("example.com", timeout=bad_timeout)
+
+
+def test_check_tls_rejects_unapproved_public_target() -> None:
+    """Public targets raise PublicTargetNotAllowed when allow_public is False."""
+    with pytest.raises(PublicTargetNotAllowed):
+        check_tls("93.184.216.34", port=443)
+
+
+def test_check_tls_pins_approved_public_ip_and_preserves_sni(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Approved public hostnames connect to the resolved IP with original SNI."""
+    seen: dict = {}
+    raw_sock = _FakeRawSocket()
+    tls_sock = _FakeTLSSocket({}, "TLSv1.3")
+
+    def _fake_getaddrinfo(host, port, type=0, *args, **kwargs):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]
+
+    def _fake_create_connection(address, timeout=None):
+        seen["address"] = address
+        return raw_sock
+
+    class _FakeContext:
+        def wrap_socket(self, sock, server_hostname=None):
+            seen["server_hostname"] = server_hostname
+            return tls_sock
+
+    monkeypatch.setattr(socket, "getaddrinfo", _fake_getaddrinfo)
+    monkeypatch.setattr(socket, "create_connection", _fake_create_connection)
+    monkeypatch.setattr(ssl, "create_default_context", lambda: _FakeContext())
+
+    result = check_tls("Example.com", port=443, allow_public=True)
+
+    assert result["valid"] is True
+    assert seen["address"] == ("93.184.216.34", 443)
+    assert seen["server_hostname"] == "example.com"
+
+
+def test_check_tls_rejects_disallowed_port_on_public_target() -> None:
+    """Approved public targets cannot be TLS-checked on non-public ports."""
+    with pytest.raises(ValueError, match="limited to TCP ports"):
+        check_tls("93.184.216.34", port=8443, allow_public=True)

@@ -1,8 +1,12 @@
 import socket
 import time
-import ipaddress
 
-from others import get_ip_range
+try:
+    from .others import get_ip_range
+    from .port_scanner import _validate_ports, _validate_target, _validate_timeout
+except ImportError:  # pragma: no cover - fallback when backend/engine is on sys.path
+    from others import get_ip_range
+    from port_scanner import _validate_ports, _validate_target, _validate_timeout
 
 
 # hosty funkcje hosty
@@ -15,33 +19,28 @@ class HostChecker:
 
 
     # CHECKING HOST AVAILIBILITY + HOST DISCOVERY
-    def check_host_availability(self, target,timeout=2.0):
+    def check_host_availability(self, target, timeout=2.0):
         """
         Check if a host is available by attempting to establish a TCP connection.
 
         Args:
             target (str): The target host to check.
-            ports (list): A list of port numbers to connect to.
-            timeout (float): The timeout duration in seconds
+            timeout (float): The per-port timeout duration in seconds (0.1 to 5.0).
         Returns:
-            tuple: (availability, elapsed seconds for the connection attempt).
+            tuple: (availability, total elapsed seconds for the check).
         """
+        normalized_target, _ip_obj = _validate_target(target)
+        validated_ports = _validate_ports(self.ports)
+        validated_timeout = _validate_timeout(timeout)
 
-        try:
-            target = str(ipaddress.ip_address(target))
-        except ValueError:
-            # Hostnames remain supported; ipaddress only normalizes valid IPs.
-            pass
-
-        elapsed = 0.0
-        for port in self.ports:
-            start_time = time.perf_counter()
+        start_time = time.perf_counter()
+        for port in validated_ports:
             try:
-                with socket.create_connection((target, port), timeout=timeout):
+                with socket.create_connection((normalized_target, port), timeout=validated_timeout):
                     return True, time.perf_counter() - start_time
             except (TimeoutError, ConnectionRefusedError, OSError):
-                elapsed = time.perf_counter() - start_time
-        return False, elapsed
+                continue
+        return False, time.perf_counter() - start_time
 
 
     # HOST DISCOVERY

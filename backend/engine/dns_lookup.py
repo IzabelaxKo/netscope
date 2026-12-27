@@ -19,12 +19,23 @@ DEFAULT_TIMEOUT_SECONDS = 3.0
 
 
 def _validate_domain(domain: str) -> str:
-    """Validate and normalize a domain name, rejecting raw IP addresses."""
-    cleaned, ip_obj = _validate_target(domain)
+    """Validate and normalize a domain name (including IDNs), rejecting raw IP addresses."""
+    if not isinstance(domain, str):
+        raise ValueError("Domain must be a non-empty string.")
+    cleaned = domain.strip()
+    if not cleaned:
+        raise ValueError("Domain must not be empty.")
+    if any(ch.isspace() for ch in cleaned):
+        raise ValueError("Domain must not contain whitespace.")
+    try:
+        ascii_domain = cleaned.encode("idna").decode("ascii")
+    except UnicodeError as exc:
+        raise ValueError(f"Invalid domain name {domain!r}: {exc}") from exc
+
+    normalized, ip_obj = _validate_target(ascii_domain)
     if ip_obj is not None:
         raise ValueError(f"Domain must be a valid hostname, not an IP address: {domain!r}")
-    normalized = cleaned.removesuffix(".")
-    return normalized.lower()
+    return normalized.removesuffix(".").lower()
 
 
 def _validate_ip(ip: str) -> str:
@@ -121,12 +132,19 @@ def lookup_dns(domain: str, timeout: float = DEFAULT_TIMEOUT_SECONDS) -> dict[st
             "duration_ms": round((time.perf_counter() - start) * 1000.0, 3),
         }
 
+    deadline = time.monotonic() + validated_timeout
     for record_type in RECORD_TYPES:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            errors[record_type] = f"DNS query timed out after {validated_timeout}s"
+            continue
+        resolver.timeout = min(validated_timeout, remaining)
+        resolver.lifetime = remaining
         try:
             answer = resolver.resolve(
                 normalized_domain,
                 record_type,
-                lifetime=validated_timeout,
+                lifetime=remaining,
             )
         except dns.resolver.NoAnswer:
             continue

@@ -3,15 +3,30 @@
 from __future__ import annotations
 
 import datetime
+import ipaddress
 import socket
 import ssl
 import time
 from typing import Any
 
 try:
-    from .port_scanner import _validate_ports, _validate_target, _validate_timeout
+    from .port_scanner import (
+        PUBLIC_SCAN_PORTS,
+        PublicTargetNotAllowed,
+        _validate_ports,
+        _validate_target,
+        _validate_timeout,
+        resolve_target_address,
+    )
 except ImportError:  # pragma: no cover - fallback when backend/engine is on sys.path
-    from port_scanner import _validate_ports, _validate_target, _validate_timeout
+    from port_scanner import (
+        PUBLIC_SCAN_PORTS,
+        PublicTargetNotAllowed,
+        _validate_ports,
+        _validate_target,
+        _validate_timeout,
+        resolve_target_address,
+    )
 
 DEFAULT_TLS_PORT = 443
 DEFAULT_TIMEOUT_SECONDS = 5.0
@@ -106,6 +121,8 @@ def check_tls(
     hostname: str,
     port: int = DEFAULT_TLS_PORT,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
+    *,
+    allow_public: bool = False,
 ) -> dict[str, Any]:
     """Validate a host's TLS certificate and retrieve certificate metadata.
 
@@ -113,6 +130,7 @@ def check_tls(
         hostname: Target domain/hostname or IP address.
         port: TCP port number (1 to 65535, default 443).
         timeout: Connection and handshake timeout in seconds (0.1 to 5.0).
+        allow_public: Whether scanning a globally routable target is authorized.
 
     Returns:
         A JSON-serializable dictionary containing validation status, issuer,
@@ -120,17 +138,38 @@ def check_tls(
         negotiated TLS version, response time in milliseconds, and error info.
 
     Raises:
-        ValueError: If hostname, port, or timeout is invalid.
+        PublicTargetNotAllowed: If target resolves publicly without allow_public=True.
+        ValueError: If hostname, port, timeout, or target policy is invalid.
     """
     normalized_host = _validate_hostname(hostname)
     validated_port = _validate_ports([port])[0]
     validated_timeout = _validate_timeout(timeout)
 
     start = time.perf_counter()
+
+    try:
+        pinned_ip = resolve_target_address(normalized_host, allow_public=allow_public)
+    except PublicTargetNotAllowed:
+        raise
+    except ValueError as exc:
+        if isinstance(exc.__cause__, socket.gaierror):
+            return _build_result(
+                normalized_host,
+                validated_port,
+                start,
+                error=f"DNS resolution failed for {normalized_host!r}: {exc.__cause__}",
+            )
+        raise
+
+    if ipaddress.ip_address(pinned_ip).is_global and validated_port not in PUBLIC_SCAN_PORTS:
+        raise ValueError(
+            "Public scans are limited to TCP ports 22, 80, 443, and 8080."
+        )
+
     context = ssl.create_default_context()
 
     try:
-        with socket.create_connection((normalized_host, validated_port), timeout=validated_timeout) as raw_sock:
+        with socket.create_connection((pinned_ip, validated_port), timeout=validated_timeout) as raw_sock:
             raw_sock.settimeout(validated_timeout)
             with context.wrap_socket(raw_sock, server_hostname=normalized_host) as tls_sock:
                 cert = tls_sock.getpeercert() or {}

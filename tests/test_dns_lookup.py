@@ -199,3 +199,47 @@ def test_invalid_timeout_raises_value_error(bad_timeout) -> None:
         lookup_dns("example.com", timeout=bad_timeout)
     with pytest.raises(ValueError):
         lookup_ptr("127.0.0.1", timeout=bad_timeout)
+
+
+def test_lookup_dns_supports_idn_domains(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Internationalized domains are encoded via IDNA before querying."""
+    punycode = "münchen.de".encode("idna").decode("ascii")
+    outcomes = {
+        (punycode, "A"): _FakeAnswer("A", ["192.0.2.1"], ttl=60),
+        (punycode, "AAAA"): dns.resolver.NoAnswer(),
+        (punycode, "MX"): dns.resolver.NoAnswer(),
+        (punycode, "NS"): dns.resolver.NoAnswer(),
+        (punycode, "CNAME"): dns.resolver.NoAnswer(),
+        (punycode, "TXT"): dns.resolver.NoAnswer(),
+    }
+    _patch_resolver(monkeypatch, outcomes)
+
+    result = lookup_dns("münchen.de")
+    assert result["domain"] == punycode
+    assert result["records"]["A"] == [{"value": "192.0.2.1", "ttl": 60}]
+
+
+def test_lookup_dns_enforces_single_overall_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Once the shared deadline expires, remaining record types fail immediately."""
+    from engine import dns_lookup
+
+    called_types: list[str] = []
+    clock = iter([100.0, 100.1, 102.5, 102.6, 102.7, 102.8, 102.9])
+    monkeypatch.setattr(dns_lookup.time, "monotonic", lambda: next(clock))
+
+    class _SlowResolver:
+        def __init__(self) -> None:
+            self.timeout = None
+            self.lifetime = None
+
+        def resolve(self, qname: str, rdtype: str, lifetime: float | None = None):
+            called_types.append(str(rdtype))
+            raise dns.resolver.LifetimeTimeout()
+
+    monkeypatch.setattr(dns.resolver, "Resolver", _SlowResolver)
+
+    result = lookup_dns("slow.example", timeout=1.0)
+
+    assert called_types == ["A"]
+    assert set(result["errors"].keys()) == set(RECORD_TYPES)
+    assert all("timed out" in msg for msg in result["errors"].values())

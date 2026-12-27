@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import socket
 import sys
 from types import SimpleNamespace
 
@@ -41,13 +40,14 @@ def test_discover_hosts_returns_sorted_devices_and_summary(
         ]
         return answered, []
 
-    def _fake_gethostbyaddr(ip: str):
+    def _fake_lookup_ptr(ip: str, timeout: float = 3.0):
+        assert 0.1 <= timeout <= 1.0
         if ip == "192.168.1.1":
-            return ("router.lan.", [], [ip])
-        raise socket.herror("Unknown host")
+            return {"hostnames": ["router.lan."], "error": None}
+        return {"hostnames": [], "error": "DNS query timed out"}
 
     monkeypatch.setattr(discovery, "srp", _fake_srp)
-    monkeypatch.setattr(socket, "gethostbyaddr", _fake_gethostbyaddr)
+    monkeypatch.setattr(discovery, "lookup_ptr", _fake_lookup_ptr)
 
     result = discover_hosts("192.168.1.5/24", timeout=1.5)
 
@@ -141,3 +141,95 @@ def test_discover_hosts_rejects_invalid_timeouts(bad_timeout) -> None:
     """Invalid timeouts raise ValueError."""
     with pytest.raises(ValueError):
         discover_hosts("192.168.1.0/24", timeout=bad_timeout)
+
+
+def test_discover_hosts_forwards_iface_and_rejects_invalid_iface(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Optional iface is validated and forwarded to Scapy srp."""
+    captured: dict = {}
+
+    def _fake_srp(packet, timeout=None, verbose=None, iface=None):
+        captured["iface"] = iface
+        return [], []
+
+    monkeypatch.setattr(discovery, "srp", _fake_srp)
+
+    discover_hosts("192.168.1.0/29", iface="eth0")
+    assert captured["iface"] == "eth0"
+
+    with pytest.raises(ValueError):
+        discover_hosts("192.168.1.0/29", iface="   ")
+    with pytest.raises(ValueError):
+        discover_hosts("192.168.1.0/29", iface="bad iface")
+
+
+def test_discover_page_hosts_resolves_domain_cnames_subdomains_and_ptr(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """discover_page_hosts returns unique-IP entries with combined DNS/PTR hostnames."""
+
+    def _fake_query(hostname: str, deadline: float, default_timeout: float, *, include_cname: bool = False):
+        if hostname == "example.com":
+            assert include_cname is True
+            return ["93.184.216.34"], ["alias.example.net"], None, False
+        if hostname == "alias.example.net":
+            return ["93.184.216.34"], [], None, False
+        if hostname == "www.example.com":
+            return ["93.184.216.34"], [], None, False
+        if hostname == "api.example.com":
+            return ["198.51.100.10"], [], None, False
+        return [], [], None, False
+
+    def _fake_ptr(ip: str, timeout: float = 1.0):
+        if ip == "198.51.100.10":
+            return "api-edge.example.net"
+        return None
+
+    monkeypatch.setattr(discovery, "_query_host_addresses", _fake_query)
+    monkeypatch.setattr(discovery, "_resolve_hostname", _fake_ptr)
+
+    result = discovery.discover_page_hosts("https://Example.COM/status", timeout=2.0)
+
+    assert result["network"] == "example.com"
+    assert result["error"] is None
+    assert result["summary"]["discovered"] == 2
+    assert result["summary"]["scanned_hosts"] == 1 + len(discovery.COMMON_SUBDOMAINS)
+    assert result["hosts"] == [
+        {
+            "ip": "93.184.216.34",
+            "mac": None,
+            "hostname": "example.com, alias.example.net, www.example.com",
+        },
+        {
+            "ip": "198.51.100.10",
+            "mac": None,
+            "hostname": "api.example.com, api-edge.example.net",
+        },
+    ]
+    json.dumps(result)
+
+
+def test_discover_page_hosts_handles_ip_nxdomain_and_invalid_input(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Single IPs use PTR; NXDOMAIN returns error; invalid inputs raise ValueError."""
+    monkeypatch.setattr(discovery, "_resolve_hostname", lambda ip, timeout=1.0: "host.example.com")
+    ip_res = discovery.discover_page_hosts("93.184.216.34", timeout=1.0)
+    assert ip_res["network"] == "93.184.216.34"
+    assert ip_res["hosts"] == [{"ip": "93.184.216.34", "mac": None, "hostname": "host.example.com"}]
+    assert ip_res["summary"] == {"discovered": 1, "scanned_hosts": 1}
+    assert ip_res["error"] is None
+
+    monkeypatch.setattr(
+        discovery,
+        "_query_host_addresses",
+        lambda hostname, deadline, default_timeout, *, include_cname=False: ([], [], None, True),
+    )
+    nx_res = discovery.discover_page_hosts("missing.example.invalid", timeout=1.0)
+    assert nx_res["hosts"] == []
+    assert "NXDOMAIN" in nx_res["error"]
+
+    for bad_target in ("", "   ", "ftp://example.com", "bad host.com", 123):
+        with pytest.raises(ValueError):
+            discovery.discover_page_hosts(bad_target)
