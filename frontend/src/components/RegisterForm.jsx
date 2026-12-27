@@ -1,7 +1,6 @@
 import { useState } from 'react'
+import { auth } from '../api/client.js'
 import './components.css'
-
-const API_URL = 'http://127.0.0.1:5000'
 
 export default function RegisterForm() {
   const [fieldErrors, setFieldErrors] = useState({})
@@ -61,34 +60,7 @@ export default function RegisterForm() {
     setIsSubmitting(true)
 
     try {
-      const response = await fetch(`${API_URL}/users`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ email, password }),
-      })
-
-      let userData
-      try {
-        userData = await response.json()
-      } catch {
-        throw new Error(
-          response.ok
-            ? 'The server returned an invalid response. Please try again.'
-            : 'Unable to create your account. Please try again.',
-        )
-      }
-
-      if (!response.ok) {
-        const responseError = typeof userData?.error === 'string' ? userData.error : ''
-        throw new Error(responseError || 'Unable to create your account. Please try again.')
-      }
-
-      if (!userData || typeof userData !== 'object' || typeof userData.email !== 'string') {
-        throw new Error('The server returned an invalid response. Please try again.')
-      }
-
+      await auth.register(email, password)
       form.reset()
       setFieldErrors({})
       setSuccess('Account created successfully. You can now sign in.')

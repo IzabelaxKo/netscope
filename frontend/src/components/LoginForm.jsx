@@ -1,8 +1,7 @@
 import { useState } from 'react'
 import Cookies from 'js-cookie'
+import { auth } from '../api/client.js'
 import './components.css'
-
-const API_URL = 'http://127.0.0.1:5000'
 
 export default function LoginForm({ onLoginSuccess }) {
   const [fieldErrors, setFieldErrors] = useState({})
@@ -36,37 +35,9 @@ export default function LoginForm({ onLoginSuccess }) {
     setIsSubmitting(true)
 
     try {
-      const response = await fetch(`${API_URL}/login_user`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ email, password }),
-      })
-
-      let userData
-      try {
-        userData = await response.json()
-      } catch {
-        throw new Error('The server returned an invalid response. Please try again.')
-      }
-
-      if (!response.ok) {
-        const responseError = typeof userData?.error === 'string' ? userData.error : ''
-        throw new Error(responseError || 'Unable to sign in. Please try again.')
-      }
-
-      if (
-        typeof userData?.token !== 'string' ||
-        !userData.token ||
-        !userData.user ||
-        typeof userData.user !== 'object'
-      ) {
-        throw new Error('The login response was incomplete. Please try again.')
-      }
-
-      Cookies.set('session_token', userData.token, { expires: 1, sameSite: 'lax' })
-      onLoginSuccess?.(userData.user)
+      const data = await auth.login(email, password)
+      Cookies.set('session_token', data.token, { expires: 1, sameSite: 'lax' })
+      onLoginSuccess?.(data.user)
     } catch (submitError) {
       setError(
         submitError instanceof Error

@@ -1,14 +1,4 @@
-import Cookies from 'js-cookie'
-
-export const API_BASE = 'http://127.0.0.1:5000'
-
-function getAuthHeaders() {
-  const token = Cookies.get('session_token')?.trim()
-  return {
-    'Content-Type': 'application/json',
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-  }
-}
+import { apiFetch } from './client.js'
 
 export function parsePortsInput(rawInput) {
   if (typeof rawInput !== 'string' || !rawInput.trim()) {
@@ -51,27 +41,10 @@ export function parsePortsInput(rawInput) {
 }
 
 async function postDiagnostics(path, payload) {
-  const response = await fetch(`${API_BASE}${path}`, {
+  return apiFetch(path, {
     method: 'POST',
-    headers: getAuthHeaders(),
     body: JSON.stringify(payload),
   })
-
-  let data
-  try {
-    data = await response.json()
-  } catch {
-    data = null
-  }
-
-  if (!response.ok) {
-    const message = typeof data?.error === 'string' && data.error
-      ? data.error
-      : `Request failed with status ${response.status}.`
-    throw new Error(message)
-  }
-
-  return data
 }
 
 export function runAssetPortScan(assetId, { ports, timeout, maxWorkers }) {
@@ -111,7 +84,7 @@ export function runAssetTlsCheck(assetId, { port, timeout }) {
 
 export function runAssetHostDiscovery(assetId, { network, timeout }) {
   return postDiagnostics(`/assets/${assetId}/host_discovery`, {
-    network,
+    ...(network ? { network } : {}),
     timeout,
   })
 }
@@ -121,7 +94,6 @@ export function runAssetFullScan(assetId, {
   probePorts,
   tlsPort,
   url,
-  network,
   timeout,
   maxWorkers,
 }) {
@@ -130,7 +102,6 @@ export function runAssetFullScan(assetId, {
     probe_ports: probePorts,
     tls_port: tlsPort,
     ...(url ? { url } : {}),
-    ...(network ? { network } : {}),
     timeout,
     max_workers: maxWorkers,
   })

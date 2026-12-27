@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import './App.css'
 import Cookies from 'js-cookie'
 import { X, Shield } from 'lucide-react'
+import { auth } from './api/client.js'
 import LoginForm from './components/LoginForm.jsx'
 import RegisterForm from './components/RegisterForm.jsx'
 import AdminDashboard from './pages/AdminDashboard.jsx'
@@ -24,29 +25,19 @@ function App() {
 
     const loadCurrentUser = async () => {
       try {
-        const response = await fetch('http://127.0.0.1:5000/auth/me', {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        })
-
-        if (response.status === 401) {
-          Cookies.remove('session_token')
-          return
-        }
-
-        if (!response.ok) {
-          throw new Error('Unable to verify your session. Please try again.')
-        }
-
-        const data = await response.json()
+        const data = await auth.me()
         if (!data.user || !['admin', 'user'].includes(data.user.role)) {
+          Cookies.remove('session_token')
           throw new Error('Your account has an unsupported role.')
         }
 
         if (isMounted) setUser(data.user)
       } catch (error) {
         if (isMounted) {
+          if (error.status === 401) {
+            Cookies.remove('session_token')
+            return
+          }
           setAuthError(error.message || 'Unable to verify your session.')
         }
       } finally {
