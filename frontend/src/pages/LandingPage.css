@@ -269,21 +269,20 @@
   font-size: 0.68rem;
 }
 
-.preview-live {
+.preview-sample {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: var(--green);
+  color: var(--landing-accent);
   font-size: 0.68rem;
   font-weight: 700;
 }
 
-.preview-live span {
+.preview-sample span {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--green);
-  box-shadow: 0 0 10px rgba(0, 214, 160, 0.7);
+  background: var(--landing-accent);
 }
 
 .terminal-body {
@@ -491,7 +490,7 @@
   font-weight: 700;
 }
 
-.landing-stats-strip,
+.landing-capabilities-strip,
 .landing-section,
 .landing-cta-banner,
 .landing-footer {
@@ -499,26 +498,26 @@
   margin: 0 auto;
 }
 
-.landing-stats-grid {
+.landing-capabilities-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   border-bottom: 1px solid var(--landing-border);
 }
 
-.landing-stat-item {
+.landing-capability {
   padding: 34px 24px 34px 0;
   border-right: 1px solid var(--landing-border);
 }
 
-.landing-stat-item:not(:first-child) {
+.landing-capability:not(:first-child) {
   padding-left: 24px;
 }
 
-.landing-stat-item:last-child {
+.landing-capability:last-child {
   border-right: 0;
 }
 
-.landing-stat-number {
+.landing-capability-title {
   display: block;
   margin-bottom: 8px;
   color: var(--landing-text);
@@ -527,7 +526,7 @@
   letter-spacing: -0.04em;
 }
 
-.landing-stat-label {
+.landing-capability-description {
   max-width: 22ch;
   color: var(--landing-muted);
   font-size: 0.78rem;
@@ -789,15 +788,15 @@
     min-height: 300px;
   }
 
-  .landing-stats-grid {
+  .landing-capabilities-grid {
     grid-template-columns: repeat(2, 1fr);
   }
 
-  .landing-stat-item:nth-child(2) {
+  .landing-capability:nth-child(2) {
     border-right: 0;
   }
 
-  .landing-stat-item:nth-child(-n + 2) {
+  .landing-capability:nth-child(-n + 2) {
     border-bottom: 1px solid var(--landing-border);
   }
 }
@@ -868,7 +867,7 @@
 
   .landing-hero,
   .landing-trust-strip,
-  .landing-stats-strip,
+  .landing-capabilities-strip,
   .landing-section,
   .landing-cta-banner,
   .landing-footer {
@@ -905,18 +904,18 @@
     grid-template-columns: 1fr;
   }
 
-  .landing-stats-grid {
+  .landing-capabilities-grid {
     grid-template-columns: 1fr;
   }
 
-  .landing-stat-item,
-  .landing-stat-item:not(:first-child) {
+  .landing-capability,
+  .landing-capability:not(:first-child) {
     padding: 22px 0;
     border-right: 0;
     border-bottom: 1px solid var(--landing-border);
   }
 
-  .landing-stat-item:last-child {
+  .landing-capability:last-child {
     border-bottom: 0;
   }
 

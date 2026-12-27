@@ -83,14 +83,14 @@ export default function LandingPage({ onOpenLogin, onOpenRegister }) {
               <span className="terminal-dot dot-green" />
             </div>
             <span className="terminal-title">NetScope / perimeter</span>
-            <span className="preview-live"><span /> Live</span>
+            <span className="preview-sample"><span aria-hidden="true" /> Sample data</span>
           </div>
 
           <div className="terminal-body">
             <div className="preview-toolbar">
               <div>
-                <span className="preview-eyebrow">Current perimeter</span>
-                <strong>Production assets</strong>
+                <span className="preview-eyebrow">Network overview</span>
+                <strong>Example environment</strong>
               </div>
               <button type="button" aria-label="Search assets" tabIndex="-1">
                 <Search size={14} />
@@ -156,24 +156,24 @@ export default function LandingPage({ onOpenLogin, onOpenRegister }) {
         </div>
       </section>
 
-      {/* METRICS */}
-      <section className="landing-stats-strip" id="visibility" aria-label="Network security statistics">
-        <div className="landing-stats-grid">
-          <div className="landing-stat-item">
-            <span className="landing-stat-number">31%</span>
-            <span className="landing-stat-label">Vulnerability exploitation led breaches analyzed in the Verizon 2026 DBIR</span>
+      {/* CAPABILITIES AT A GLANCE */}
+      <section className="landing-capabilities-strip" id="visibility" aria-label="NetScope capabilities">
+        <div className="landing-capabilities-grid">
+          <div className="landing-capability">
+            <span className="landing-capability-title">Discover</span>
+            <span className="landing-capability-description">Find devices and connected assets.</span>
           </div>
-          <div className="landing-stat-item">
-            <span className="landing-stat-number">48%</span>
-            <span className="landing-stat-label">Breaches involved a third party in the same Verizon report</span>
+          <div className="landing-capability">
+            <span className="landing-capability-title">Inspect</span>
+            <span className="landing-capability-description">Review ports, DNS, HTTP and TLS results.</span>
           </div>
-          <div className="landing-stat-item">
-            <span className="landing-stat-number">73%</span>
-            <span className="landing-stat-label">Targeted organizations were essential or important entities under NIS2</span>
+          <div className="landing-capability">
+            <span className="landing-capability-title">Analyze</span>
+            <span className="landing-capability-description">Explore hosts, protocols, DNS activity and PCAPs.</span>
           </div>
-          <div className="landing-stat-item">
-            <span className="landing-stat-number">1 place</span>
-            <span className="landing-stat-label">Discovery, diagnostics and traffic context brought into one workflow</span>
+          <div className="landing-capability">
+            <span className="landing-capability-title">Report</span>
+            <span className="landing-capability-description">Review scan findings in structured reports.</span>
           </div>
         </div>
       </section>
