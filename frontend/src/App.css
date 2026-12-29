@@ -2328,7 +2328,16 @@
   transition: color 0.15s ease, background 0.15s ease, border-color 0.15s ease;
 }
 
-.diag-mode-tab span {
+.diag-mode-tab-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  width: 100%;
+  overflow: hidden;
+}
+
+.diag-mode-tab-label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2348,6 +2357,64 @@
 
 .diag-mode-tab:focus-visible {
   outline-offset: -2px;
+}
+
+.diag-mode-status {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: 0.64rem;
+  font-weight: 500;
+  line-height: 1.2;
+}
+
+.diag-mode-status > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.diag-mode-status-dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 6px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+
+.diag-mode-status.is-running {
+  color: var(--blue-hover);
+}
+
+.diag-mode-status.is-running .diag-mode-status-dot {
+  background: var(--blue);
+  box-shadow: 0 0 7px rgba(57, 148, 230, 0.5);
+}
+
+.diag-mode-status.is-completed {
+  color: var(--green);
+}
+
+.diag-mode-status.is-completed .diag-mode-status-dot {
+  background: var(--green);
+}
+
+.diag-mode-status.is-review {
+  color: var(--yellow);
+}
+
+.diag-mode-status.is-review .diag-mode-status-dot {
+  background: var(--yellow);
+}
+
+.diag-mode-status.is-failed {
+  color: var(--red);
+}
+
+.diag-mode-status.is-failed .diag-mode-status-dot {
+  background: var(--red);
 }
 
 .diag-mode-sidebar {
@@ -2460,6 +2527,131 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.diag-profile-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px;
+  background: var(--surface-secondary);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+}
+
+.diag-profile-picker-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.diag-profile-picker-heading h5 {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 0.82rem;
+}
+
+.diag-profile-picker-heading p {
+  margin: 3px 0 0;
+  color: var(--text-muted);
+  font-size: 0.7rem;
+}
+
+.diag-profile-selected-count {
+  flex: 0 0 auto;
+  padding: 4px 7px;
+  color: var(--blue-hover);
+  background: rgba(57, 148, 230, 0.1);
+  border: 1px solid rgba(57, 148, 230, 0.18);
+  border-radius: 999px;
+  font-size: 0.66rem;
+  font-weight: 650;
+}
+
+.diag-profile-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.diag-profile-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  min-height: 62px;
+  padding: 9px 10px;
+  color: var(--text-primary);
+  text-align: left;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.diag-profile-option:hover:not(:disabled) {
+  border-color: var(--blue);
+  background: rgba(57, 148, 230, 0.06);
+}
+
+.diag-profile-option.is-selected {
+  border-color: var(--blue);
+  background: rgba(57, 148, 230, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(57, 148, 230, 0.12);
+}
+
+.diag-profile-option:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.diag-profile-option strong {
+  font-size: 0.74rem;
+}
+
+.diag-profile-option span {
+  color: var(--text-muted);
+  font-size: 0.64rem;
+  line-height: 1.35;
+}
+
+.diag-module-picker {
+  min-width: 0;
+  margin: 0;
+  padding: 8px 9px 9px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+}
+
+.diag-module-picker legend {
+  padding: 0 4px;
+  color: var(--text-secondary);
+  font-size: 0.68rem;
+  font-weight: 650;
+}
+
+.diag-module-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px 10px;
+}
+
+.diag-module-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: 0.68rem;
+  cursor: pointer;
+}
+
+.diag-module-option input {
+  flex: 0 0 auto;
+  accent-color: var(--blue);
 }
 
 .diag-inline-alert {
@@ -3016,9 +3208,15 @@
 
   .diag-mode-tab {
     width: auto;
+    min-width: 108px;
     min-height: 38px;
     border-left: 0;
     border-bottom: 2px solid transparent;
+  }
+
+  .diag-mode-tab-copy {
+    width: auto;
+    max-width: 138px;
   }
 
   .diag-mode-tab.is-active {
@@ -3032,6 +3230,14 @@
 
   .diag-workspace-main {
     padding: 14px 16px 18px;
+  }
+
+  .diag-profile-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .diag-module-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .diag-form-row {

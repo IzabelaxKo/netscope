@@ -35,6 +35,7 @@ import {
   updateScanSchedule,
 } from '../../api/diagnostics.js'
 import { formatScanResults } from '../../utils/scanReport.js'
+import { getScanModeStatus } from '../../utils/scanModeStatus.js'
 import ModalDialog from './ModalDialog.jsx'
 
 const PORT_PRESETS = [
@@ -92,6 +93,36 @@ const SCAN_MODES = [
     description: 'Discover hosts on an approved local IPv4 network.',
     icon: Network,
   },
+]
+
+const FULL_SCAN_PROFILES = [
+  {
+    id: 'quick',
+    name: 'Quick',
+    description: 'Reachability + TCP ports',
+    moduleCount: 2,
+  },
+  {
+    id: 'web',
+    name: 'Web',
+    description: 'Quick + DNS, HTTP, and TLS',
+    moduleCount: 5,
+  },
+  {
+    id: 'deep',
+    name: 'Deep',
+    description: 'All six checks, including PTR',
+    moduleCount: 6,
+  },
+]
+
+const FULL_SCAN_MODULES = [
+  ['host_check', 'Host reachability'],
+  ['port_scan', 'TCP ports'],
+  ['dns_lookup', 'DNS records'],
+  ['ptr_lookup', 'Reverse DNS (PTR)'],
+  ['http_check', 'HTTP response'],
+  ['tls_check', 'TLS certificate'],
 ]
 
 function getPortBadgeClass(state) {
@@ -685,6 +716,20 @@ export default function AssetDiagnosticsModal({
     closeDialog()
   }
   const activeMode = SCAN_MODES.find((scanMode) => scanMode.id === mode) || SCAN_MODES[0]
+  const selectedProfile = FULL_SCAN_PROFILES.find((profile) => profile.id === fullProfile)
+  const modeRunStates = {
+    full_scan: { result: fullScanResult, error: fullScanError, isRunning: isRunningFullScan },
+    port_scan: { result: portResult, error: portError, isRunning: isScanningPorts },
+    host_check: { result: hostResult, error: hostError, isRunning: isCheckingHost },
+    dns_lookup: { result: dnsResult, error: dnsError, isRunning: isLookingUpDns },
+    http_check: { result: httpResult, error: httpError, isRunning: isCheckingHttp },
+    tls_check: { result: tlsResult, error: tlsError, isRunning: isCheckingTls },
+    host_discovery: {
+      result: discoveryResult,
+      error: discoveryError,
+      isRunning: isDiscoveringHosts,
+    },
+  }
 
   return (
     <ModalDialog
@@ -740,17 +785,31 @@ export default function AssetDiagnosticsModal({
           <div className="diag-mode-tabs" role="group" aria-label="Diagnostic tools">
             {SCAN_MODES.map((scanMode) => {
               const Icon = scanMode.icon
+              const status = getScanModeStatus(scanMode.id, modeRunStates[scanMode.id])
               return (
                 <button
                   key={scanMode.id}
                   type="button"
                   aria-pressed={mode === scanMode.id}
+                  aria-label={
+                    status.state === 'idle'
+                      ? scanMode.label
+                      : `${scanMode.label}: ${status.summary || status.label}`
+                  }
                   className={`diag-mode-tab ${mode === scanMode.id ? 'is-active' : ''}`}
                   onClick={() => setMode(scanMode.id)}
                   disabled={scheduleBusy}
                 >
                   <Icon size={16} aria-hidden="true" />
-                  <span>{scanMode.label}</span>
+                  <span className="diag-mode-tab-copy">
+                    <span className="diag-mode-tab-label">{scanMode.label}</span>
+                    {status.state !== 'idle' && (
+                      <span className={`diag-mode-status is-${status.state}`}>
+                        <span className="diag-mode-status-dot" aria-hidden="true" />
+                        <span>{status.summary || status.label}</span>
+                      </span>
+                    )}
+                  </span>
                 </button>
               )
             })}
@@ -790,6 +849,77 @@ export default function AssetDiagnosticsModal({
                 </span>
               </div>
             )}
+
+            <section className="diag-profile-picker" aria-labelledby="diag-profile-title">
+              <div className="diag-profile-picker-heading">
+                <div>
+                  <h5 id="diag-profile-title">Choose scan coverage</h5>
+                  <p>Select a preset or choose the checks yourself.</p>
+                </div>
+                <span className="diag-profile-selected-count">
+                  {selectedProfile
+                    ? `${selectedProfile.moduleCount} checks`
+                    : `${fullModules.length} selected`}
+                </span>
+              </div>
+
+              <div className="diag-profile-grid">
+                {FULL_SCAN_PROFILES.map((profile) => (
+                  <button
+                    key={profile.id}
+                    className={`diag-profile-option ${fullProfile === profile.id ? 'is-selected' : ''}`}
+                    type="button"
+                    aria-pressed={fullProfile === profile.id}
+                    onClick={() => {
+                      setFullProfile(profile.id)
+                      setFullScanError('')
+                    }}
+                    disabled={isRunningFullScan}
+                  >
+                    <strong>{profile.name}</strong>
+                    <span>{profile.description}</span>
+                  </button>
+                ))}
+                <button
+                  className={`diag-profile-option ${!fullProfile ? 'is-selected' : ''}`}
+                  type="button"
+                  aria-pressed={!fullProfile}
+                  onClick={() => {
+                    setFullProfile('')
+                    setFullScanError('')
+                  }}
+                  disabled={isRunningFullScan}
+                >
+                  <strong>Custom</strong>
+                  <span>Pick individual checks</span>
+                </button>
+              </div>
+
+              {!fullProfile && (
+                <fieldset className="diag-module-picker">
+                  <legend>Checks to include</legend>
+                  <div className="diag-module-grid">
+                    {FULL_SCAN_MODULES.map(([moduleName, label]) => (
+                      <label key={moduleName} className="diag-module-option">
+                        <input
+                          type="checkbox"
+                          checked={fullModules.includes(moduleName)}
+                          disabled={isRunningFullScan}
+                          onChange={(event) => {
+                            setFullModules((current) => {
+                              if (event.target.checked) return [...current, moduleName]
+                              return current.filter((name) => name !== moduleName)
+                            })
+                            setFullScanError('')
+                          }}
+                        />
+                        <span>{label}</span>
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+              )}
+            </section>
 
             <details className="diag-options">
               <summary>Schedules</summary>
@@ -894,60 +1024,8 @@ export default function AssetDiagnosticsModal({
             </details>
 
             <details className="diag-options">
-              <summary>Options</summary>
+              <summary>Advanced options</summary>
               <div className="diag-options-body">
-                <div className="diag-form-row">
-                  <div className="modal-form-group">
-                    <label htmlFor="diag-full-profile">Scan Profile</label>
-                    <select
-                      id="diag-full-profile"
-                      value={fullProfile}
-                      onChange={(e) => setFullProfile(e.target.value)}
-                      disabled={isRunningFullScan}
-                    >
-                      <option value="">Custom modules</option>
-                      <option value="quick">Quick — host and ports</option>
-                      <option value="web">Web — host, ports, DNS and web checks</option>
-                      <option value="deep">Deep — all diagnostic modules</option>
-                    </select>
-                  </div>
-                </div>
-
-                {!fullProfile && (
-                  <div className="modal-form-group">
-                    <label>Modules</label>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
-                      {[
-                        ['host_check', 'Host'],
-                        ['port_scan', 'Ports'],
-                        ['dns_lookup', 'DNS'],
-                        ['ptr_lookup', 'PTR'],
-                        ['http_check', 'HTTP'],
-                        ['tls_check', 'TLS'],
-                      ].map(([moduleName, label]) => (
-                        <label
-                          key={moduleName}
-                          style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={fullModules.includes(moduleName)}
-                            disabled={isRunningFullScan}
-                            onChange={(e) => {
-                              setFullModules((current) => {
-                                if (e.target.checked) return [...current, moduleName]
-                                return current.filter((name) => name !== moduleName)
-                              })
-                              setFullScanError('')
-                            }}
-                          />
-                          {label}
-                        </label>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
                 <div className="diag-form-row">
                   <div className="modal-form-group">
                     <label htmlFor="diag-full-ports">Ports</label>

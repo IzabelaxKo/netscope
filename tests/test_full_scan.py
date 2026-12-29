@@ -40,6 +40,7 @@ finally:
 
 import models  # noqa: E402
 import endpoints.diagnostics_endpoints  # noqa: E402, F401
+import endpoints.schedule_endpoints as schedule_endpoints  # noqa: E402
 
 
 def _make_token(user: models.User) -> str:
@@ -151,6 +152,45 @@ def test_run_full_scan_rejects_cidr_and_network_argument() -> None:
         run_full_scan("192.168.1.0/24")
     with pytest.raises(TypeError):
         run_full_scan("example.com", network="192.168.1.0/24")  # type: ignore[call-arg]
+
+
+def test_run_full_scan_supports_selected_modules(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A custom module list excludes unselected diagnostics."""
+    monkeypatch.setattr(
+        full_scan,
+        "_run_host_check",
+        lambda host, probe_ports, timeout, *, allow_public=False: {
+            "target": host,
+            "online": True,
+            "status": "Online",
+            "probe_ports": probe_ports,
+            "timeout": timeout,
+            "response_time_ms": 1.0,
+            "error": None,
+        },
+    )
+    monkeypatch.setattr(
+        full_scan,
+        "check_tls",
+        lambda hostname, port=443, timeout=5.0, *, allow_public=False: {
+            "hostname": hostname,
+            "port": port,
+            "valid": True,
+            "issuer": {},
+            "subject": {},
+            "san": [],
+            "expires_at": None,
+            "days_until_expiry": None,
+            "tls_version": "TLSv1.3",
+            "response_time_ms": 1.0,
+            "error": None,
+        },
+    )
+
+    result = run_full_scan("127.0.0.1", modules=["host_check", "tls_check"])
+
+    assert set(result["modules"]) == {"host_check", "tls_check"}
+    assert result["summary"]["total_modules"] == 2
 
 
 def test_run_full_scan_validates_inputs() -> None:
@@ -463,6 +503,77 @@ def test_full_scan_endpoint_persists_scan_run_and_enforces_auth(
             json={"ports": [80, 443], "network": "192.168.1.0/24"},
         )
         assert rejected_local.status_code == 400
+
+        config.db.session.remove()
+        config.db.drop_all()
+
+
+def test_scan_schedule_crud_and_due_processor(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Schedules are persisted, run due jobs, and create normal ScanRun records."""
+    monkeypatch.setattr(
+        schedule_endpoints,
+        "run_full_scan",
+        lambda target, **kwargs: {
+            "target": target,
+            "modules": {
+                "host_check": {"online": True, "status": "Online", "error": None},
+            },
+            "summary": {"total_modules": 1, "completed": 1, "failed": 0, "skipped": 0},
+            "total_duration_ms": 1.0,
+            "error": None,
+        },
+    )
+
+    with config.app.app_context():
+        config.db.drop_all()
+        config.db.create_all()
+
+        user = models.User(email="schedule@example.com", passw_hash="hash", role="user")
+        config.db.session.add(user)
+        config.db.session.commit()
+        asset = models.Asset(
+            user_id=user.id,
+            name="Scheduled Host",
+            target="127.0.0.1",
+            asset_type="server",
+        )
+        config.db.session.add(asset)
+        config.db.session.commit()
+
+        token = _make_token(user)
+        client = config.app.test_client()
+        headers = {"Authorization": f"Bearer {token}"}
+
+        created = client.post(
+            f"/assets/{asset.id}/scan_schedules",
+            headers=headers,
+            json={
+                "name": "Hourly health check",
+                "scan_type": "full_scan",
+                "interval_minutes": 60,
+                "enabled": True,
+                "config": {"profile": "quick"},
+            },
+        )
+        assert created.status_code == 201
+        schedule = created.get_json()
+        assert schedule["profile"] == "quick"
+
+        listed = client.get(
+            f"/assets/{asset.id}/scan_schedules",
+            headers=headers,
+        )
+        assert listed.status_code == 200
+        assert len(listed.get_json()) == 1
+
+        schedule_model = config.db.session.get(models.ScanSchedule, schedule["id"])
+        schedule_model.next_run_at = datetime.datetime.now(datetime.UTC) - datetime.timedelta(minutes=1)
+        config.db.session.commit()
+
+        processed = schedule_endpoints.process_due_scan_schedules()
+        assert processed["processed"] == 1
+        assert models.ScanRun.query.count() == 1
+        assert models.ScanRun.query.first().results_json["scheduled"] is True
 
         config.db.session.remove()
         config.db.drop_all()
