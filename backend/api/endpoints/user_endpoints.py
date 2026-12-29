@@ -161,7 +161,44 @@ def user_get_scan_runs(current_user, user_id):
     if current_user.role != 'admin' and user_id != current_user.id:
         return jsonify({'error': 'You do not have permission to view these scan runs.'}), 403
 
-    scan_runs = ScanRun.query.join(Asset).filter(Asset.user_id == user_id).all()
+    scan_runs = (
+        ScanRun.query.join(Asset)
+        .filter(Asset.user_id == user_id)
+        .order_by(ScanRun.id.desc())
+        .all()
+    )
+    status = request.args.get('status')
+    scan_type = request.args.get('scan_type')
+    asset_id = request.args.get('asset_id')
+    search = request.args.get('search', '').strip().lower()
+    if status:
+        scan_runs = [scan for scan in scan_runs if scan.status.lower() == status.lower()]
+    if scan_type:
+        scan_runs = [
+            scan for scan in scan_runs
+            if str((scan.results_json or {}).get('scan_type', '')).lower() == scan_type.lower()
+        ]
+    if asset_id:
+        try:
+            parsed_asset_id = int(asset_id)
+        except ValueError:
+            return jsonify({'error': 'asset_id must be a positive integer.'}), 400
+        scan_runs = [scan for scan in scan_runs if scan.asset_id == parsed_asset_id]
+    if search:
+        filtered = []
+        for scan in scan_runs:
+            results = scan.results_json or {}
+            searchable = ' '.join((
+                str(scan.id),
+                str(scan.asset_id),
+                str(results.get('scan_name') or ''),
+                str(results.get('asset_name') or ''),
+                str(results.get('raw_target') or results.get('target') or ''),
+                str(results.get('scan_type') or ''),
+            ))
+            if search in searchable.lower():
+                filtered.append(scan)
+        scan_runs = filtered
     return jsonify([scan_run.to_json() for scan_run in scan_runs]), 200
 
 @app.route('/user/scan_runs', methods=['POST'])

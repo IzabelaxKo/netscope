@@ -124,6 +124,7 @@ def run_full_scan(
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
     max_workers: int = DEFAULT_MAX_WORKERS,
     allow_public: bool = False,
+    modules: Iterable[str] | None = None,
 ) -> dict[str, Any]:
     """Run single-host page diagnostic modules against a target and combine results.
 
@@ -134,6 +135,7 @@ def run_full_scan(
     - ptr_lookup (lookup_ptr)
     - http_check (check_http)
     - tls_check (check_tls)
+    Modules can be selected with `modules`; unsupported names are rejected.
 
     Raises:
         PublicTargetNotAllowed: If target resolves publicly without allow_public=True.
@@ -145,6 +147,28 @@ def run_full_scan(
     validated_tls_port = _validate_ports([tls_port])[0]
     validated_timeout = _validate_timeout(timeout)
     validated_workers = _validate_max_workers(max_workers)
+    supported_modules = frozenset({
+        "host_check",
+        "port_scan",
+        "dns_lookup",
+        "ptr_lookup",
+        "http_check",
+        "tls_check",
+    })
+    if modules is None:
+        selected_modules = supported_modules
+    else:
+        if isinstance(modules, (str, bytes, bytearray)):
+            raise ValueError("Modules must be an iterable of module names.")
+        try:
+            selected_modules = frozenset(modules)
+        except TypeError as exc:
+            raise ValueError("Modules must be an iterable of module names.") from exc
+        unsupported = sorted(selected_modules - supported_modules)
+        if unsupported:
+            raise ValueError(f"Unsupported full-scan modules: {', '.join(unsupported)}.")
+        if not selected_modules:
+            raise ValueError("Modules must contain at least one module.")
 
     if allow_public and validated_tls_port not in PUBLIC_SCAN_PORTS:
         raise ValueError(
@@ -169,69 +193,78 @@ def run_full_scan(
 
     modules: dict[str, dict[str, Any]] = {}
 
-    try:
-        modules["host_check"] = _run_host_check(
-            host,
-            validated_probe_ports,
-            validated_timeout,
-            allow_public=allow_public,
-        )
-    except PublicTargetNotAllowed:
-        raise
-    except ValueError as exc:
-        modules["host_check"] = _skipped(str(exc))
-
-    try:
-        modules["port_scan"] = scan_ports(
-            host,
-            validated_ports,
-            timeout=validated_timeout,
-            max_workers=validated_workers,
-            allow_public=allow_public,
-        )
-    except PublicTargetNotAllowed:
-        raise
-    except ValueError as exc:
-        modules["port_scan"] = _skipped(str(exc))
-
-    if ip_obj is None:
-        dns_res = lookup_dns(host, timeout=validated_timeout)
-        modules["dns_lookup"] = dns_res
-        resolved_ip = _pick_resolved_ip(dns_res)
-        if resolved_ip:
-            modules["ptr_lookup"] = lookup_ptr(resolved_ip, timeout=validated_timeout)
-        else:
-            modules["ptr_lookup"] = _skipped("No A/AAAA IP resolved for PTR lookup.")
-    else:
-        modules["dns_lookup"] = _skipped("Target is an IP address; forward DNS lookup skipped.")
-        modules["ptr_lookup"] = lookup_ptr(host, timeout=validated_timeout)
-
-    host_for_url = f"[{host}]" if (ip_obj and ip_obj.version == 6) else host
-    http_target_url = (
-        cleaned_explicit_url
-        if cleaned_explicit_url is not None
-        else explicit_url or f"https://{host_for_url}/"
-    )
-    try:
-        modules["http_check"] = check_http(http_target_url, timeout=validated_timeout)
-    except SSRFError as exc:
-        modules["http_check"] = _skipped(str(exc))
-    except ValueError as exc:
-        if explicit_url_provided:
+    if "host_check" in selected_modules:
+        try:
+            modules["host_check"] = _run_host_check(
+                host,
+                validated_probe_ports,
+                validated_timeout,
+                allow_public=allow_public,
+            )
+        except PublicTargetNotAllowed:
             raise
-        modules["http_check"] = _skipped(str(exc))
+        except ValueError as exc:
+            modules["host_check"] = _skipped(str(exc))
 
-    try:
-        modules["tls_check"] = check_tls(
-            host,
-            port=validated_tls_port,
-            timeout=validated_timeout,
-            allow_public=allow_public,
+    if "port_scan" in selected_modules:
+        try:
+            modules["port_scan"] = scan_ports(
+                host,
+                validated_ports,
+                timeout=validated_timeout,
+                max_workers=validated_workers,
+                allow_public=allow_public,
+            )
+        except PublicTargetNotAllowed:
+            raise
+        except ValueError as exc:
+            modules["port_scan"] = _skipped(str(exc))
+
+    if "dns_lookup" in selected_modules or "ptr_lookup" in selected_modules:
+        if ip_obj is None:
+            dns_res = lookup_dns(host, timeout=validated_timeout)
+            if "dns_lookup" in selected_modules:
+                modules["dns_lookup"] = dns_res
+            resolved_ip = _pick_resolved_ip(dns_res)
+            if "ptr_lookup" in selected_modules:
+                if resolved_ip:
+                    modules["ptr_lookup"] = lookup_ptr(resolved_ip, timeout=validated_timeout)
+                else:
+                    modules["ptr_lookup"] = _skipped("No A/AAAA IP resolved for PTR lookup.")
+        else:
+            if "dns_lookup" in selected_modules:
+                modules["dns_lookup"] = _skipped("Target is an IP address; forward DNS lookup skipped.")
+            if "ptr_lookup" in selected_modules:
+                modules["ptr_lookup"] = lookup_ptr(host, timeout=validated_timeout)
+
+    if "http_check" in selected_modules:
+        host_for_url = f"[{host}]" if (ip_obj and ip_obj.version == 6) else host
+        http_target_url = (
+            cleaned_explicit_url
+            if cleaned_explicit_url is not None
+            else explicit_url or f"https://{host_for_url}/"
         )
-    except PublicTargetNotAllowed:
-        raise
-    except ValueError as exc:
-        modules["tls_check"] = _skipped(str(exc))
+        try:
+            modules["http_check"] = check_http(http_target_url, timeout=validated_timeout)
+        except SSRFError as exc:
+            modules["http_check"] = _skipped(str(exc))
+        except ValueError as exc:
+            if explicit_url_provided:
+                raise
+            modules["http_check"] = _skipped(str(exc))
+
+    if "tls_check" in selected_modules:
+        try:
+            modules["tls_check"] = check_tls(
+                host,
+                port=validated_tls_port,
+                timeout=validated_timeout,
+                allow_public=allow_public,
+            )
+        except PublicTargetNotAllowed:
+            raise
+        except ValueError as exc:
+            modules["tls_check"] = _skipped(str(exc))
 
     completed_count = 0
     failed_count = 0

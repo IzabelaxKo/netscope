@@ -1,5 +1,7 @@
 import os
 import sys
+import threading
+import time
 
 from sqlalchemy import inspect, text
 
@@ -14,6 +16,24 @@ from endpoints.assets_endpoints import *
 from endpoints.diagnostics_endpoints import *
 from endpoints.user_endpoints import *
 from endpoints.users_endpoints import *
+from endpoints.schedule_endpoints import process_due_scan_schedules
+
+
+def _start_schedule_worker() -> None:
+    def _worker() -> None:
+        while True:
+            time.sleep(60)
+            try:
+                process_due_scan_schedules()
+            except Exception:
+                app.logger.exception('Unexpected scheduled scan processor failure.')
+
+    thread = threading.Thread(
+        target=_worker,
+        name='netscope-schedule-worker',
+        daemon=True,
+    )
+    thread.start()
 
 if __name__ == '__main__':
     with app.app_context():
@@ -30,5 +50,6 @@ if __name__ == '__main__':
                         'ADD COLUMN authorized_target VARCHAR(120)'
                     )
                 )
+    _start_schedule_worker()
     debug_enabled = os.environ.get('FLASK_DEBUG', '').lower() in ('1', 'true', 'yes')
     app.run(debug=debug_enabled)

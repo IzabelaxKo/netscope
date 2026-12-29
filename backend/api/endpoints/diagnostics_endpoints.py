@@ -39,6 +39,26 @@ from engine.tls_checker import check_tls
 DEFAULT_PORT_SCAN_PORTS = [22, 80, 443, 8080]
 DEFAULT_HOST_CHECK_PORTS = [80, 443, 22, 8080]
 MAX_SCAN_NAME_LENGTH = 120
+FULL_SCAN_PROFILES = {
+    'quick': frozenset({'host_check', 'port_scan'}),
+    'web': frozenset({'host_check', 'port_scan', 'dns_lookup', 'http_check', 'tls_check'}),
+    'deep': frozenset({
+        'host_check',
+        'port_scan',
+        'dns_lookup',
+        'ptr_lookup',
+        'http_check',
+        'tls_check',
+    }),
+}
+FULL_SCAN_MODULES = frozenset({
+    'host_check',
+    'port_scan',
+    'dns_lookup',
+    'ptr_lookup',
+    'http_check',
+    'tls_check',
+})
 
 
 def _validate_scan_name(raw_name) -> str | None:
@@ -643,6 +663,8 @@ def run_asset_full_scan(current_user, asset_id: int):
     url = data.get('url')
     timeout = data.get('timeout', 3.0)
     max_workers = data.get('max_workers', 20)
+    profile = data.get('profile')
+    requested_modules = data.get('modules')
 
     if data.get('network') is not None:
         return (
@@ -659,6 +681,31 @@ def run_asset_full_scan(current_user, asset_id: int):
 
     try:
         scan_name = _validate_scan_name(data.get('scan_name'))
+        if profile is not None:
+            if not isinstance(profile, str):
+                raise ValueError('Profile must be a string.')
+            profile = profile.strip().lower()
+            if profile not in FULL_SCAN_PROFILES:
+                raise ValueError(
+                    f"Unknown profile. Choose one of: {', '.join(sorted(FULL_SCAN_PROFILES))}."
+                )
+        if requested_modules is not None:
+            if isinstance(requested_modules, (str, bytes, bytearray)):
+                raise ValueError('Modules must be an array of full-scan module names.')
+            if not isinstance(requested_modules, list):
+                raise ValueError('Modules must be an array of full-scan module names.')
+            if not requested_modules:
+                raise ValueError('Modules must contain at least one module.')
+            unsupported = sorted(set(requested_modules) - FULL_SCAN_MODULES)
+            if unsupported:
+                raise ValueError(
+                    f"Unsupported full-scan modules: {', '.join(unsupported)}."
+                )
+            selected_modules = requested_modules
+        elif profile is not None:
+            selected_modules = sorted(FULL_SCAN_PROFILES[profile])
+        else:
+            selected_modules = sorted(FULL_SCAN_MODULES)
         scannable_target = _extract_scannable_target(asset.target)
         is_public, public_auth_error = _authorize_public_target_scan(
             current_user,
@@ -682,6 +729,7 @@ def run_asset_full_scan(current_user, asset_id: int):
             timeout=timeout,
             max_workers=max_workers,
             allow_public=is_public,
+            modules=selected_modules,
         )
     except PublicTargetNotAllowed as exc:
         return jsonify({'error': str(exc)}), 403
@@ -692,6 +740,8 @@ def run_asset_full_scan(current_user, asset_id: int):
     results_payload = {
         'scan_type': 'full_scan',
         'scan_name': scan_name,
+        'profile': profile,
+        'modules': selected_modules,
         'asset_id': asset.id,
         'asset_name': asset.name,
         'asset_type': asset.asset_type,
