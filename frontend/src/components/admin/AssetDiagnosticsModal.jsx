@@ -49,6 +49,51 @@ const HOST_PROBE_PRESETS = [
   { label: 'Local App', ports: '5000, 5173, 8000' },
 ]
 
+const SCAN_MODES = [
+  {
+    id: 'full_scan',
+    label: 'Full Scan',
+    description: 'Run a selected set of diagnostics together.',
+    icon: Layers,
+  },
+  {
+    id: 'port_scan',
+    label: 'Port Scanner',
+    description: 'Check explicit TCP ports for reachable services.',
+    icon: Radar,
+  },
+  {
+    id: 'host_check',
+    label: 'Host Checker',
+    description: 'Check host reachability and response time.',
+    icon: Activity,
+  },
+  {
+    id: 'dns_lookup',
+    label: 'DNS Lookup',
+    description: 'Inspect available DNS records for this target.',
+    icon: Globe,
+  },
+  {
+    id: 'http_check',
+    label: 'HTTP Checker',
+    description: 'Review HTTP status, redirects, response time, and headers.',
+    icon: Link,
+  },
+  {
+    id: 'tls_check',
+    label: 'TLS Checker',
+    description: 'Inspect certificate validity and expiration.',
+    icon: Lock,
+  },
+  {
+    id: 'host_discovery',
+    label: 'Host Discovery',
+    description: 'Discover hosts on an approved local IPv4 network.',
+    icon: Network,
+  },
+]
+
 function getPortBadgeClass(state) {
   if (state === 'open') return 'badge-green'
   if (state === 'closed') return 'badge-red'
@@ -511,9 +556,34 @@ export default function AssetDiagnosticsModal({
   const handleCreateSchedule = async (e) => {
     if (e?.preventDefault) e.preventDefault()
     setScheduleError('')
+    if (!scheduleName.trim()) {
+      setScheduleError('Enter a schedule name.')
+      return
+    }
     const interval = Number(scheduleInterval)
     if (!Number.isInteger(interval) || interval < 1 || interval > 43200) {
       setScheduleError('Interval must be between 1 and 43,200 minutes.')
+      return
+    }
+    const { ports, error: portsError } = parsePortsInput(fullPorts)
+    const { ports: probePorts, error: probePortsError } = parsePortsInput(fullProbePorts)
+    if (portsError || probePortsError) {
+      setScheduleError(portsError || probePortsError)
+      return
+    }
+    const parsedTlsPort = Number(fullTlsPort)
+    const parsedTimeout = Number(fullTimeout)
+    const parsedWorkers = Number(fullWorkers)
+    if (!Number.isInteger(parsedTlsPort) || parsedTlsPort < 1 || parsedTlsPort > 65535) {
+      setScheduleError('TLS port must be a whole number between 1 and 65535.')
+      return
+    }
+    if (!Number.isFinite(parsedTimeout) || parsedTimeout < 0.1 || parsedTimeout > 5.0) {
+      setScheduleError('Timeout must be between 0.1 and 5.0 seconds.')
+      return
+    }
+    if (!Number.isInteger(parsedWorkers) || parsedWorkers < 1 || parsedWorkers > 20) {
+      setScheduleError('Max workers must be a whole number between 1 and 20.')
       return
     }
     setScheduleBusy(true)
@@ -526,12 +596,12 @@ export default function AssetDiagnosticsModal({
         config: {
           profile: fullProfile || undefined,
           modules: fullProfile ? undefined : fullModules,
-          ports: parsePortsInput(fullPorts).ports,
-          probe_ports: parsePortsInput(fullProbePorts).ports,
-          tls_port: Number(fullTlsPort),
+          ports,
+          probe_ports: probePorts,
+          tls_port: parsedTlsPort,
           url: fullUrl.trim() || undefined,
-          timeout: Number(fullTimeout),
-          max_workers: Number(fullWorkers),
+          timeout: parsedTimeout,
+          max_workers: parsedWorkers,
         },
       })
       setSchedules((current) => [schedule, ...current])
@@ -588,7 +658,8 @@ export default function AssetDiagnosticsModal({
     isCheckingHttp ||
     isCheckingTls ||
     isDiscoveringHosts ||
-    isRunningFullScan
+    isRunningFullScan ||
+    scheduleBusy
 
   const closeDialog = () => {
     setCloseConfirmationOpen(false)
@@ -613,6 +684,7 @@ export default function AssetDiagnosticsModal({
 
     closeDialog()
   }
+  const activeMode = SCAN_MODES.find((scanMode) => scanMode.id === mode) || SCAN_MODES[0]
 
   return (
     <ModalDialog
@@ -643,7 +715,7 @@ export default function AssetDiagnosticsModal({
         <div className="diag-close-confirm">
           <p id={`${titleId}-close-warning`} role="status" aria-live="assertive" aria-atomic="true">
             {isBusy
-              ? 'A diagnostic is still running. Closing this window will not stop it; it will continue in the background.'
+              ? 'A scan or schedule action is still running. Closing this window will not stop it; it will continue in the background.'
               : 'The diagnostic has finished. Close this window?'}
           </p>
           <div className="diag-close-actions">
@@ -662,84 +734,52 @@ export default function AssetDiagnosticsModal({
         </div>
       )}
 
-      <div className="diag-mode-tabs" role="tablist" aria-label="Diagnostic tool">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === 'full_scan'}
-          className={`diag-mode-tab ${mode === 'full_scan' ? 'is-active' : ''}`}
-          onClick={() => setMode('full_scan')}
-        >
-          <Layers size={15} />
-          <span>Full Scan</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === 'port_scan'}
-          className={`diag-mode-tab ${mode === 'port_scan' ? 'is-active' : ''}`}
-          onClick={() => setMode('port_scan')}
-        >
-          <Radar size={15} />
-          <span>Port Scanner</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === 'host_check'}
-          className={`diag-mode-tab ${mode === 'host_check' ? 'is-active' : ''}`}
-          onClick={() => setMode('host_check')}
-        >
-          <Activity size={15} />
-          <span>Host Checker</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === 'dns_lookup'}
-          className={`diag-mode-tab ${mode === 'dns_lookup' ? 'is-active' : ''}`}
-          onClick={() => setMode('dns_lookup')}
-        >
-          <Globe size={15} />
-          <span>DNS Lookup</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === 'http_check'}
-          className={`diag-mode-tab ${mode === 'http_check' ? 'is-active' : ''}`}
-          onClick={() => setMode('http_check')}
-        >
-          <Link size={15} />
-          <span>HTTP Checker</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === 'tls_check'}
-          className={`diag-mode-tab ${mode === 'tls_check' ? 'is-active' : ''}`}
-          onClick={() => setMode('tls_check')}
-        >
-          <Lock size={15} />
-          <span>TLS Checker</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === 'host_discovery'}
-          className={`diag-mode-tab ${mode === 'host_discovery' ? 'is-active' : ''}`}
-          onClick={() => setMode('host_discovery')}
-        >
-          <Network size={15} />
-          <span>Host Discovery</span>
-        </button>
-      </div>
+      <div className="diag-workspace">
+        <nav className="diag-mode-sidebar" aria-label="Scan types">
+          <p className="diag-mode-nav-label">Choose a diagnostic</p>
+          <div className="diag-mode-tabs" role="group" aria-label="Diagnostic tools">
+            {SCAN_MODES.map((scanMode) => {
+              const Icon = scanMode.icon
+              return (
+                <button
+                  key={scanMode.id}
+                  type="button"
+                  aria-pressed={mode === scanMode.id}
+                  className={`diag-mode-tab ${mode === scanMode.id ? 'is-active' : ''}`}
+                  onClick={() => setMode(scanMode.id)}
+                  disabled={scheduleBusy}
+                >
+                  <Icon size={16} aria-hidden="true" />
+                  <span>{scanMode.label}</span>
+                </button>
+              )
+            })}
+          </div>
+          <p className="diag-mode-sidebar-note">
+            Results are saved to this asset&apos;s scan history.
+          </p>
+        </nav>
 
-      <div className={`diag-progress-track ${isBusy ? 'is-active' : ''}`} aria-hidden={!isBusy}>
-        <div className="diag-progress-bar" />
-      </div>
+        <section className="diag-workspace-main" aria-label={`${activeMode.label} controls`}>
+          <div className="diag-context-heading">
+            <div>
+              <span className="dashboard-eyebrow">Asset diagnostics</span>
+              <h4>{activeMode.label}</h4>
+              <p>{activeMode.description}</p>
+            </div>
+            {isBusy && (
+              <span className="diag-running-indicator" role="status" aria-live="polite">
+                <Loader2 size={14} className="is-spinning" />
+                Working
+              </span>
+            )}
+          </div>
 
-      {mode === 'full_scan' ? (
+          <div className={`diag-progress-track ${isBusy ? 'is-active' : ''}`} aria-hidden={!isBusy}>
+            <div className="diag-progress-bar" />
+          </div>
+
+          {mode === 'full_scan' ? (
         <div role="tabpanel" className="diag-panel-body">
           <form className="modal-form" onSubmit={handleRunFullScan}>
             {fullScanError && (
@@ -759,7 +799,7 @@ export default function AssetDiagnosticsModal({
                     {scheduleError}
                   </div>
                 )}
-                <form className="diag-form-row" onSubmit={handleCreateSchedule}>
+                <div className="diag-form-row">
                   <div className="modal-form-group">
                     <label htmlFor="diag-schedule-name">Schedule Name</label>
                     <input
@@ -788,12 +828,13 @@ export default function AssetDiagnosticsModal({
                   </div>
                   <button
                     className="action-btn action-btn-primary"
-                    type="submit"
+                    type="button"
+                    onClick={() => handleCreateSchedule()}
                     disabled={scheduleBusy}
                   >
                     Add schedule
                   </button>
-                </form>
+                </div>
 
                 {schedules.length === 0 ? (
                   <p className="diag-help-text">No recurring scans configured for this asset.</p>
@@ -1161,7 +1202,7 @@ export default function AssetDiagnosticsModal({
             </div>
           )}
         </div>
-      ) : mode === 'port_scan' ? (
+          ) : mode === 'port_scan' ? (
         <div role="tabpanel" className="diag-panel-body">
           <form className="modal-form" onSubmit={handleRunPortScan}>
             {portError && (
@@ -2092,6 +2133,8 @@ export default function AssetDiagnosticsModal({
           )}
         </div>
       )}
+        </section>
+      </div>
     </ModalDialog>
   )
 }
