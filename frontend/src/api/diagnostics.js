@@ -96,6 +96,8 @@ export function runAssetFullScan(assetId, {
   url,
   timeout,
   maxWorkers,
+  profile,
+  modules,
 }) {
   return postDiagnostics(`/assets/${assetId}/full_scan`, {
     ports,
@@ -104,5 +106,32 @@ export function runAssetFullScan(assetId, {
     ...(url ? { url } : {}),
     timeout,
     max_workers: maxWorkers,
+    ...(profile ? { profile } : {}),
+    ...(modules ? { modules } : {}),
   })
+}
+
+export function listAssetScanSchedules(assetId) {
+  return apiFetch(`/assets/${assetId}/scan_schedules`)
+}
+
+export function createAssetScanSchedule(assetId, payload) {
+  return postDiagnostics(`/assets/${assetId}/scan_schedules`, payload)
+}
+
+export function updateScanSchedule(scheduleId, payload) {
+  return apiFetch(`/scan_schedules/${scheduleId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function deleteScanSchedule(scheduleId) {
+  return apiFetch(`/scan_schedules/${scheduleId}`, {
+    method: 'DELETE',
+  })
+}
+
+export function runScanSchedule(scheduleId) {
+  return postDiagnostics(`/scan_schedules/${scheduleId}/run`, {})
 }

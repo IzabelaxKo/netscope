@@ -113,7 +113,12 @@ export const admin = {
       method: 'POST',
       body: JSON.stringify({ status }),
     }),
-  scanRuns: () => apiFetch('/admin/scan_runs'),
+  scanRuns: (params = {}) => {
+    const query = new URLSearchParams(
+      Object.entries(params).filter(([, value]) => value !== '' && value != null),
+    ).toString()
+    return apiFetch(`/admin/scan_runs${query ? `?${query}` : ''}`)
+  },
 }
 
 /* -------------------------------------------------------------------------- */
@@ -146,5 +151,10 @@ export const user = {
     apiFetch(`/user/authorization_requests/${id}`, {
       method: 'DELETE',
     }),
-  scanRuns: (uid) => apiFetch(`/user/scan_runs/${uid}`),
+  scanRuns: (uid, params = {}) => {
+    const query = new URLSearchParams(
+      Object.entries(params).filter(([, value]) => value !== '' && value != null),
+    ).toString()
+    return apiFetch(`/user/scan_runs/${uid}${query ? `?${query}` : ''}`)
+  },
 }

@@ -28,6 +28,11 @@ import {
   runAssetHttpCheck,
   runAssetPortScan,
   runAssetTlsCheck,
+  createAssetScanSchedule,
+  deleteScanSchedule,
+  listAssetScanSchedules,
+  runScanSchedule,
+  updateScanSchedule,
 } from '../../api/diagnostics.js'
 import { formatScanResults } from '../../utils/scanReport.js'
 import ModalDialog from './ModalDialog.jsx'
@@ -155,6 +160,7 @@ export default function AssetDiagnosticsModal({
   onFullScanStateChange,
 }) {
   const titleId = useId()
+  const assetId = asset?.id
   const [mode, setMode] = useState(initialMode)
   const [closeConfirmationOpen, setCloseConfirmationOpen] = useState(false)
   const closeButtonRef = useRef(null)
@@ -213,15 +219,44 @@ export default function AssetDiagnosticsModal({
   const [fullUrl, setFullUrl] = useState(asset?.target || '')
   const [fullTimeout, setFullTimeout] = useState('3.0')
   const [fullWorkers, setFullWorkers] = useState('20')
+  const [fullProfile, setFullProfile] = useState('')
+  const [fullModules, setFullModules] = useState([
+    'host_check',
+    'port_scan',
+    'dns_lookup',
+    'ptr_lookup',
+    'http_check',
+    'tls_check',
+  ])
   const [isRunningFullScan, setIsRunningFullScan] = useState(false)
   const [fullScanError, setFullScanError] = useState('')
   const [fullScanResult, setFullScanResult] = useState(
     initialResults?.fullScan || null
   )
+  const [schedules, setSchedules] = useState([])
+  const [scheduleName, setScheduleName] = useState('Daily full scan')
+  const [scheduleInterval, setScheduleInterval] = useState('1440')
+  const [scheduleError, setScheduleError] = useState('')
+  const [scheduleBusy, setScheduleBusy] = useState(false)
 
   useEffect(() => {
     if (closeConfirmationOpen && isOpen) keepOpenButtonRef.current?.focus()
   }, [closeConfirmationOpen, isOpen])
+
+  useEffect(() => {
+    if (!isOpen || assetId == null) return
+    let cancelled = false
+    listAssetScanSchedules(assetId)
+      .then((items) => {
+        if (!cancelled) setSchedules(items)
+      })
+      .catch((err) => {
+        if (!cancelled) setScheduleError(err instanceof Error ? err.message : 'Could not load schedules.')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [isOpen, assetId])
 
   if (!isOpen || !asset) return null
 
@@ -415,6 +450,11 @@ export default function AssetDiagnosticsModal({
     e.preventDefault()
     setFullScanError('')
 
+    if (!fullProfile && fullModules.length === 0) {
+      setFullScanError('Select at least one full-scan module.')
+      return
+    }
+
     const { ports, error: portsValidationError } = parsePortsInput(fullPorts)
     if (portsValidationError) {
       setFullScanError(portsValidationError)
@@ -455,6 +495,8 @@ export default function AssetDiagnosticsModal({
         url: fullUrl.trim() || undefined,
         timeout: parsedTimeout,
         maxWorkers: parsedWorkers,
+        profile: fullProfile || undefined,
+        modules: fullProfile ? undefined : fullModules,
       })
       setFullScanResult(response.result)
       onScanComplete?.(asset, 'full_scan', response.result)
@@ -463,6 +505,79 @@ export default function AssetDiagnosticsModal({
     } finally {
       setIsRunningFullScan(false)
       onFullScanStateChange?.(asset, false)
+    }
+  }
+
+  const handleCreateSchedule = async (e) => {
+    if (e?.preventDefault) e.preventDefault()
+    setScheduleError('')
+    const interval = Number(scheduleInterval)
+    if (!Number.isInteger(interval) || interval < 1 || interval > 43200) {
+      setScheduleError('Interval must be between 1 and 43,200 minutes.')
+      return
+    }
+    setScheduleBusy(true)
+    try {
+      const schedule = await createAssetScanSchedule(asset.id, {
+        name: scheduleName.trim(),
+        scan_type: 'full_scan',
+        interval_minutes: interval,
+        enabled: true,
+        config: {
+          profile: fullProfile || undefined,
+          modules: fullProfile ? undefined : fullModules,
+          ports: parsePortsInput(fullPorts).ports,
+          probe_ports: parsePortsInput(fullProbePorts).ports,
+          tls_port: Number(fullTlsPort),
+          url: fullUrl.trim() || undefined,
+          timeout: Number(fullTimeout),
+          max_workers: Number(fullWorkers),
+        },
+      })
+      setSchedules((current) => [schedule, ...current])
+    } catch (err) {
+      setScheduleError(err instanceof Error ? err.message : 'Could not create schedule.')
+    } finally {
+      setScheduleBusy(false)
+    }
+  }
+
+  const handleScheduleUpdate = async (scheduleId, payload) => {
+    setScheduleError('')
+    setScheduleBusy(true)
+    try {
+      const schedule = await updateScanSchedule(scheduleId, payload)
+      setSchedules((current) => current.map((item) => (item.id === schedule.id ? schedule : item)))
+    } catch (err) {
+      setScheduleError(err instanceof Error ? err.message : 'Could not update schedule.')
+    } finally {
+      setScheduleBusy(false)
+    }
+  }
+
+  const handleScheduleRun = async (scheduleId) => {
+    setScheduleError('')
+    setScheduleBusy(true)
+    try {
+      const response = await runScanSchedule(scheduleId)
+      setSchedules((current) => current.map((item) => (item.id === response.schedule.id ? response.schedule : item)))
+    } catch (err) {
+      setScheduleError(err instanceof Error ? err.message : 'Could not run schedule.')
+    } finally {
+      setScheduleBusy(false)
+    }
+  }
+
+  const handleScheduleDelete = async (scheduleId) => {
+    setScheduleError('')
+    setScheduleBusy(true)
+    try {
+      await deleteScanSchedule(scheduleId)
+      setSchedules((current) => current.filter((item) => item.id !== scheduleId))
+    } catch (err) {
+      setScheduleError(err instanceof Error ? err.message : 'Could not delete schedule.')
+    } finally {
+      setScheduleBusy(false)
     }
   }
 
@@ -637,8 +752,161 @@ export default function AssetDiagnosticsModal({
             )}
 
             <details className="diag-options">
+              <summary>Schedules</summary>
+              <div className="diag-options-body">
+                {scheduleError && (
+                  <div className="dashboard-alert dashboard-alert-error diag-inline-alert" role="alert">
+                    {scheduleError}
+                  </div>
+                )}
+                <form className="diag-form-row" onSubmit={handleCreateSchedule}>
+                  <div className="modal-form-group">
+                    <label htmlFor="diag-schedule-name">Schedule Name</label>
+                    <input
+                      id="diag-schedule-name"
+                      type="text"
+                      value={scheduleName}
+                      onChange={(e) => setScheduleName(e.target.value)}
+                      disabled={scheduleBusy}
+                      maxLength="120"
+                      required
+                    />
+                  </div>
+                  <div className="modal-form-group">
+                    <label htmlFor="diag-schedule-interval">Every (minutes)</label>
+                    <input
+                      id="diag-schedule-interval"
+                      className="diag-mono-input"
+                      type="number"
+                      min="1"
+                      max="43200"
+                      value={scheduleInterval}
+                      onChange={(e) => setScheduleInterval(e.target.value)}
+                      disabled={scheduleBusy}
+                      required
+                    />
+                  </div>
+                  <button
+                    className="action-btn action-btn-primary"
+                    type="submit"
+                    disabled={scheduleBusy}
+                  >
+                    Add schedule
+                  </button>
+                </form>
+
+                {schedules.length === 0 ? (
+                  <p className="diag-help-text">No recurring scans configured for this asset.</p>
+                ) : (
+                  <div style={{ display: 'grid', gap: '8px' }}>
+                    {schedules.map((schedule) => (
+                      <div
+                        key={schedule.id}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '10px',
+                          border: '1px solid var(--border)',
+                          borderRadius: '8px',
+                          padding: '8px',
+                        }}
+                      >
+                        <div>
+                          <strong>{schedule.name}</strong>
+                          <div style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>
+                            Every {schedule.interval_minutes} min · {schedule.enabled ? 'Enabled' : 'Paused'}
+                            {schedule.last_status ? ` · ${schedule.last_status}` : ''}
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                          <button
+                            className="action-btn action-btn-outline"
+                            type="button"
+                            disabled={scheduleBusy}
+                            onClick={() => handleScheduleUpdate(schedule.id, { enabled: !schedule.enabled })}
+                          >
+                            {schedule.enabled ? 'Pause' : 'Enable'}
+                          </button>
+                          <button
+                            className="action-btn action-btn-outline"
+                            type="button"
+                            disabled={scheduleBusy}
+                            onClick={() => handleScheduleRun(schedule.id)}
+                          >
+                            Run now
+                          </button>
+                          <button
+                            className="action-btn action-btn-outline"
+                            type="button"
+                            disabled={scheduleBusy}
+                            onClick={() => handleScheduleDelete(schedule.id)}
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </details>
+
+            <details className="diag-options">
               <summary>Options</summary>
               <div className="diag-options-body">
+                <div className="diag-form-row">
+                  <div className="modal-form-group">
+                    <label htmlFor="diag-full-profile">Scan Profile</label>
+                    <select
+                      id="diag-full-profile"
+                      value={fullProfile}
+                      onChange={(e) => setFullProfile(e.target.value)}
+                      disabled={isRunningFullScan}
+                    >
+                      <option value="">Custom modules</option>
+                      <option value="quick">Quick — host and ports</option>
+                      <option value="web">Web — host, ports, DNS and web checks</option>
+                      <option value="deep">Deep — all diagnostic modules</option>
+                    </select>
+                  </div>
+                </div>
+
+                {!fullProfile && (
+                  <div className="modal-form-group">
+                    <label>Modules</label>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
+                      {[
+                        ['host_check', 'Host'],
+                        ['port_scan', 'Ports'],
+                        ['dns_lookup', 'DNS'],
+                        ['ptr_lookup', 'PTR'],
+                        ['http_check', 'HTTP'],
+                        ['tls_check', 'TLS'],
+                      ].map(([moduleName, label]) => (
+                        <label
+                          key={moduleName}
+                          style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={fullModules.includes(moduleName)}
+                            disabled={isRunningFullScan}
+                            onChange={(e) => {
+                              setFullModules((current) => {
+                                if (e.target.checked) return [...current, moduleName]
+                                return current.filter((name) => name !== moduleName)
+                              })
+                              setFullScanError('')
+                            }}
+                          />
+                          {label}
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 <div className="diag-form-row">
                   <div className="modal-form-group">
                     <label htmlFor="diag-full-ports">Ports</label>
