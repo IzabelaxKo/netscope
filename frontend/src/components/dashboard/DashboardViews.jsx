@@ -5,13 +5,16 @@ import {
   Lock,
   Play,
   RefreshCw,
+  ShieldAlert,
   ShieldCheck,
+  TrendingUp,
 } from 'lucide-react'
 import {
   RESTRICTED_ASSET_TYPES,
   SCAN_CATALOG,
 } from '../../constants/scans.js'
 import { getScanTypeLabel } from '../../utils/scanReport.js'
+import { getPortfolioInsights } from '../../utils/portfolioInsights.js'
 
 export function DashboardLoadState({ isLoading, error, onRetry }) {
   if (isLoading) {
@@ -54,6 +57,194 @@ function formatOverviewTimestamp(value) {
   if (!value) return '—'
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString()
+}
+
+function PortfolioSnapshot({
+  assets,
+  scanRuns,
+  authRequests,
+  onViewScan,
+  onRunScan,
+  onViewRequests,
+}) {
+  const insights = useMemo(
+    () => getPortfolioInsights(assets, scanRuns),
+    [assets, scanRuns],
+  )
+  const trendPoints = insights.trend.map((point, index) => {
+    const x = insights.trend.length > 1
+      ? 8 + (index / (insights.trend.length - 1)) * 84
+      : 50
+    const y = 88 - (point.score / 100) * 70
+    return `${x},${y}`
+  }).join(' ')
+  const latestTrend = insights.trend[insights.trend.length - 1]
+  const priorTrend = insights.trend[insights.trend.length - 2]
+  const trendDelta = latestTrend && priorTrend && latestTrend.assetId === priorTrend.assetId
+    ? latestTrend.score - priorTrend.score
+    : null
+  const getAuthorizationStatus = (assetId) =>
+    authRequests.find((item) => item.asset_id === assetId)?.status
+
+  return (
+    <section className="portfolio-snapshot" aria-labelledby="portfolio-snapshot-title">
+      <div className="portfolio-section-heading">
+        <div>
+          <p className="dashboard-eyebrow">Portfolio health</p>
+          <h2 id="portfolio-snapshot-title">Your monitored estate</h2>
+        </div>
+        <span className="portfolio-confidence-note">
+          <ShieldCheck size={13} />
+          Based on observed scan checks
+        </span>
+      </div>
+
+      <div className="portfolio-summary-grid">
+        <article className="portfolio-score-panel">
+          <div className="portfolio-score-heading">
+            <div>
+              <span className="portfolio-label">Baseline posture</span>
+              <strong className="portfolio-score-value">
+                {insights.averageScore == null ? '—' : `${insights.averageScore}%`}
+              </strong>
+            </div>
+            <span className={`portfolio-score-icon ${
+              insights.averageScore == null
+                ? 'is-neutral'
+                : insights.averageScore >= 80
+                  ? 'is-good'
+                  : 'is-review'
+            }`}>
+              {insights.averageScore != null && insights.averageScore >= 80
+                ? <ShieldCheck size={18} />
+                : <ShieldAlert size={18} />}
+            </span>
+          </div>
+          <p>
+            {insights.assessedAssetCount
+              ? `Scored across ${insights.assessedAssetCount} asset${insights.assessedAssetCount === 1 ? '' : 's'} with completed HTTP/TLS checks.`
+              : 'Run a full scan with HTTP or TLS checks to establish a baseline.'}
+          </p>
+          <div className="portfolio-score-track" aria-hidden="true">
+            <span style={{ width: `${insights.averageScore ?? 0}%` }} />
+          </div>
+        </article>
+
+        <article className="portfolio-stat-panel">
+          <span className="portfolio-label">Scan coverage</span>
+          <strong>{insights.coverage}%</strong>
+          <span>{assets.length ? `${insights.scannedAssetCount} of ${assets.length} assets have a completed scan` : 'Add assets to begin monitoring'}</span>
+        </article>
+
+        <article className="portfolio-stat-panel">
+          <span className="portfolio-label">Needs review</span>
+          <strong className={insights.reviewCount ? 'is-warning' : 'is-positive'}>
+            {insights.reviewCount}
+          </strong>
+          <span>Assets missing a baseline or with checks to review</span>
+        </article>
+
+        <article className="portfolio-trend-panel">
+          <div className="portfolio-trend-heading">
+            <span className="portfolio-label">Recent posture trend</span>
+            {trendDelta != null && (
+              <span className={trendDelta >= 0 ? 'is-positive' : 'is-warning'}>
+                <TrendingUp size={13} />
+                {trendDelta > 0 ? '+' : ''}{trendDelta} pts
+              </span>
+            )}
+          </div>
+          {insights.trend.length > 1 ? (
+            <svg
+              className="portfolio-trend-chart"
+              viewBox="0 0 100 100"
+              role="img"
+              aria-label={`Recent scored scan trend. Latest score ${latestTrend.score} percent.`}
+            >
+              <line x1="5" x2="95" y1="18" y2="18" />
+              <line x1="5" x2="95" y1="53" y2="53" />
+              <line x1="5" x2="95" y1="88" y2="88" />
+              <polyline points={trendPoints} />
+              <circle
+                cx={Number(trendPoints.split(' ').at(-1)?.split(',')[0])}
+                cy={Number(trendPoints.split(' ').at(-1)?.split(',')[1])}
+                r="3"
+              />
+            </svg>
+          ) : (
+            <p className="portfolio-trend-empty">More scored scans will build your trend.</p>
+          )}
+          <span className="portfolio-trend-footnote">Last {insights.trend.length} scored runs · no prediction</span>
+        </article>
+      </div>
+
+      <div className="portfolio-attention-panel">
+        <div className="portfolio-attention-heading">
+          <div>
+            <h3>Attention queue</h3>
+            <p>Start with assets that are unscanned or have baseline checks to review.</p>
+          </div>
+        </div>
+        {insights.attention.length ? (
+          <ul className="portfolio-attention-list">
+            {insights.attention.map((row) => {
+              const authorizationStatus = getAuthorizationStatus(row.asset.id)
+              const needsAuthorization =
+                RESTRICTED_ASSET_TYPES.includes(row.asset.asset_type) &&
+                authorizationStatus !== 'accepted'
+              return (
+                <li key={row.asset.id}>
+                  <div className="portfolio-asset-identity">
+                    <strong>{row.asset.name}</strong>
+                    <code>{row.asset.target}</code>
+                  </div>
+                  <div className="portfolio-asset-reason">
+                    {row.score == null
+                      ? row.latestScan?.status === 'failed'
+                        ? 'Latest scan failed'
+                        : 'No scored baseline'
+                      : `${row.failedControls.length} check${row.failedControls.length === 1 ? '' : 's'} to review`}
+                    <span className="portfolio-score-small">
+                      {row.score == null ? 'No score' : `${row.score}%`}
+                    </span>
+                  </div>
+                  {needsAuthorization ? (
+                    <button
+                      className="action-btn action-btn-outline"
+                      type="button"
+                      onClick={onViewRequests}
+                    >
+                      {authorizationStatus === 'pending' ? 'Approval pending' : 'Request approval'}
+                    </button>
+                  ) : row.latestScan ? (
+                    <button
+                      className="action-btn action-btn-outline"
+                      type="button"
+                      onClick={() => onViewScan(row.latestScan)}
+                    >
+                      Review scan
+                    </button>
+                  ) : (
+                    <button
+                      className="action-btn action-btn-outline"
+                      type="button"
+                      onClick={() => onRunScan(row.asset, 'full_scan')}
+                    >
+                      Run baseline
+                    </button>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        ) : (
+          <p className="portfolio-attention-empty">
+            {assets.length ? 'No assets currently need review based on available scan data.' : 'Add your first asset to start building a portfolio view.'}
+          </p>
+        )}
+      </div>
+    </section>
+  )
 }
 
 export function DashboardOverview({
@@ -147,6 +338,15 @@ export function DashboardOverview({
           <strong>{failedScans.length}</strong>
         </div>
       </div>
+
+      <PortfolioSnapshot
+        assets={assets}
+        scanRuns={scanRuns}
+        authRequests={authRequests}
+        onViewScan={onViewScan}
+        onRunScan={onRunScan}
+        onViewRequests={onViewRequests}
+      />
 
       <div className="minimal-target-bar">
         {selectedAsset ? (

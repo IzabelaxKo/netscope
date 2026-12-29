@@ -621,7 +621,10 @@ export default function Dashboard({ isAdmin, currentUser }) {
             )}
 
             {/* MAIN CONTENT SECTIONS */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+            <div
+              className={activeTab === 'report' ? 'dashboard-report-print-wrapper' : ''}
+              style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}
+            >
               {activeTab === 'report' && (
                 reportScan ? (
                   <ScanReportPage
