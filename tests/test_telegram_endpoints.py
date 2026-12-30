@@ -6,6 +6,7 @@ import datetime
 import hashlib
 import os
 from pathlib import Path
+import secrets
 import sys
 from urllib.parse import parse_qs, urlparse
 
@@ -48,6 +49,8 @@ def _make_token(user: models.User) -> str:
             "user_id": user.id,
             "email": user.email,
             "role": user.role,
+            "jti": secrets.token_urlsafe(16),
+            "iat": datetime.datetime.now(datetime.UTC),
             "exp": datetime.datetime.now(datetime.UTC) + datetime.timedelta(hours=1),
         },
         config.app.config["SECRET_KEY"],

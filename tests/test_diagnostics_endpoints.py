@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime
 import os
 from pathlib import Path
+import secrets
 import socket
 import sys
 import threading
@@ -40,6 +41,7 @@ import endpoints.assets_endpoints  # noqa: E402, F401
 import endpoints.user_endpoints  # noqa: E402, F401
 import endpoints.admin_endpoints  # noqa: E402, F401
 import endpoints.diagnostics_endpoints  # noqa: E402, F401
+from security_controls import rate_limiter  # noqa: E402
 
 
 def _start_tcp_server() -> tuple[socket.socket, int, threading.Event, threading.Thread]:
@@ -73,6 +75,8 @@ def _make_token(user: models.User) -> str:
             "user_id": user.id,
             "email": user.email,
             "role": user.role,
+            "jti": secrets.token_urlsafe(16),
+            "iat": datetime.datetime.now(datetime.UTC),
             "exp": datetime.datetime.now(datetime.UTC) + datetime.timedelta(hours=1),
         },
         config.app.config["SECRET_KEY"],
@@ -84,6 +88,7 @@ def _make_token(user: models.User) -> str:
 def client_and_data():
     """Provide a Flask test client backed by a fresh in-memory SQLite database."""
     with config.app.app_context():
+        rate_limiter.reset()
         config.db.drop_all()
         config.db.create_all()
 

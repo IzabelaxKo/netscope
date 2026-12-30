@@ -42,19 +42,37 @@ npm install
 npm run dev
 ```
 
-`npm run dev` starts the Vite frontend and Flask backend together. Open the frontend URL printed by Vite (normally `http://localhost:5173`). Vite forwards `/api` requests to the local backend. The backend creates its SQLite tables when started through this development command.
+`npm run dev` starts the Vite frontend and Flask backend together. Open the frontend URL printed by Vite (normally `http://localhost:5173`). Vite forwards `/api` requests to the local backend. The development backend binds to `127.0.0.1` and creates its SQLite tables when started through this command.
 
 If PowerShell prevents virtual-environment activation, use a PowerShell session where local activation scripts are permitted, or activate the environment using your Python installation's instructions before running `npm run dev`.
 
 Self-registration creates a regular user account. There is no built-in default administrator account or default password; administrator access must be provisioned by an existing administrator/operator. Do not expose a development instance to an untrusted network.
 
-## Configuration and deployment notes
+## Security and deployment
 
-- SQLite is the default database. Plan and protect persistent storage before deploying.
-- Set a strong `SECRET_KEY` in the server environment for production. The development fallback is insecure and must not be used in production.
-- `CORS_ORIGINS` can be set to a comma-separated list of trusted frontend origins. The development defaults are localhost origins.
-- The development server is not a production deployment setup. Use a production-grade WSGI server, HTTPS, a configured reverse proxy, secure secret storage, and a deployment-specific database/backup plan.
-- The built-in schedule thread starts when `backend/api/main.py` is run directly. A WSGI deployment needs an equivalent dedicated schedule runner; otherwise due scans will not run automatically.
+NetScope's development server is for local development only. It binds to loopback; do not expose it directly to a private or public network.
+
+- **Local use:** keep the backend on `127.0.0.1`, use the localhost Vite origin, and keep the development secret out of shared or deployed environments.
+- **Private network:** put the app behind HTTPS, restrict access with network firewall rules, set exact allowed frontend origins, and protect the database and backups with OS permissions.
+- **Internet-facing production:** use a production WSGI server behind a TLS-terminating reverse proxy; set request-size and rate limits at the proxy, restrict hostnames and origins, keep secrets in a managed secret store, and monitor security events. Do not use Flask's development server.
+
+Production requires these backend environment variables:
+
+- `NETSCOPE_ENV=production`
+- `SECRET_KEY` — at least 32 bytes of secret material; generate a fresh value and store it outside the repository.
+- `CORS_ORIGINS` — comma-separated exact HTTPS frontend origins, with no wildcard.
+- `TRUSTED_HOSTS` — comma-separated hostnames accepted by the Flask app, without schemes or paths.
+- `TRUSTED_PROXY_COUNT` — number of reverse-proxy hops whose forwarded host, protocol, and client-IP headers are trusted. Set this accurately and firewall the backend so clients cannot bypass the proxy.
+
+For example, generate a signing key with `python -c "import secrets; print(secrets.token_urlsafe(48))"`. Rotate it after suspected exposure; doing so invalidates all existing sessions. Production startup rejects missing or weak secrets, missing host/origin allowlists, missing proxy configuration, and Flask debug mode. Browser sessions use short-lived HttpOnly, SameSite cookies; browser state-changing requests require an allowed `Origin`. After this session change, existing users must sign in again. Serve the frontend and API on the same origin or at least the same site; a truly cross-site frontend needs a deliberate cookie and CSRF redesign before deployment. Non-browser clients can use a bearer token from the login response and should keep it secret.
+
+New account passwords must be at least 12 characters and no more than 72 UTF-8 bytes (the current bcrypt hashing limit).
+
+Initialize a deployment database before serving requests with `python backend\api\main.py --init-db` under the same environment and database location used by the WSGI process. SQLite remains the default; restrict its file and backup permissions, and use a managed database when operational availability, concurrent writes, or backup requirements exceed SQLite's needs.
+
+The app's in-process login and scan limits are per worker. Production deployments must also enforce shared rate limits at the reverse proxy or gateway. Scan schedules are capped at 25 per user and processed in batches of at most 10 due schedules per worker cycle. A WSGI deployment also needs a dedicated schedule runner; do not start a copy of the development server just to run schedules. GitHub Actions runs the security-relevant backend tests, frontend checks, and Python/npm dependency audits for pushes and pull requests.
+
+If a credential or backup is exposed, restrict access first, rotate `SECRET_KEY` and any affected Telegram secrets, invalidate affected integrations, replace exposed backups, and review the privacy-conscious application logs for related account and scan events.
 
 ### Optional Telegram bot
 
@@ -117,7 +135,7 @@ npm install
 npm run dev
 ```
 
-`npm run dev` uruchamia jednocześnie frontend Vite i backend Flask. Otwórz adres frontendu wyświetlony przez Vite (zwykle `http://localhost:5173`). Vite przekazuje żądania `/api` do lokalnego backendu. Backend tworzy tabele SQLite przy uruchomieniu tą komendą deweloperską.
+`npm run dev` uruchamia jednocześnie frontend Vite i backend Flask. Otwórz adres frontendu wyświetlony przez Vite (zwykle `http://localhost:5173`). Vite przekazuje żądania `/api` do lokalnego backendu. Backend deweloperski nasłuchuje wyłącznie na `127.0.0.1` i tworzy tabele SQLite przy uruchomieniu tą komendą.
 
 Jeśli PowerShell blokuje aktywację środowiska wirtualnego, użyj sesji PowerShell zezwalającej na lokalne skrypty aktywacyjne albo aktywuj środowisko zgodnie z instrukcją swojej instalacji Pythona przed uruchomieniem `npm run dev`.
 
@@ -125,11 +143,29 @@ Samodzielna rejestracja tworzy zwykłe konto użytkownika. Aplikacja nie ma domy
 
 ### Konfiguracja i wdrożenie
 
-- Domyślną bazą jest SQLite. Przed wdrożeniem zaplanuj trwałe przechowywanie danych i ich ochronę.
-- W środowisku produkcyjnym ustaw silny `SECRET_KEY`. Niezabezpieczony klucz zastępczy jest przeznaczony wyłącznie do developmentu.
-- `CORS_ORIGINS` przyjmuje listę zaufanych adresów frontendu rozdzielonych przecinkami. Domyślne wartości dotyczą localhost.
-- Serwer deweloperski nie jest konfiguracją produkcyjną. Do wdrożenia użyj produkcyjnego serwera WSGI, HTTPS, skonfigurowanego reverse proxy, bezpiecznego przechowywania sekretów oraz planu dla bazy i kopii zapasowych.
-- Wbudowany wątek harmonogramu startuje przy bezpośrednim uruchomieniu `backend/api/main.py`. Wdrożenie WSGI wymaga równoważnego, osobnego procesu harmonogramu; w przeciwnym razie zaplanowane skany nie będą uruchamiać się automatycznie.
+Serwer deweloperski NetScope służy wyłącznie do pracy lokalnej. Nasłuchuje na interfejsie loopback; nie udostępniaj go bezpośrednio w sieci prywatnej ani publicznej.
+
+- **Użytek lokalny:** pozostaw backend na `127.0.0.1`, korzystaj z lokalnego originu Vite i nie używaj klucza deweloperskiego we wdrożeniu.
+- **Sieć prywatna:** umieść aplikację za HTTPS, ogranicz dostęp regułami zapory, ustaw dokładne zaufane originy frontendu oraz chroń bazę i kopie zapasowe uprawnieniami systemu operacyjnego.
+- **Produkcja dostępna z Internetu:** użyj produkcyjnego serwera WSGI za reverse proxy terminującym TLS; ustaw limity rozmiaru żądań i zapytań w proxy, ogranicz hosty i originy, przechowuj sekrety w bezpiecznym magazynie i monitoruj zdarzenia bezpieczeństwa. Nie używaj serwera deweloperskiego Flask.
+
+Produkcja wymaga następujących zmiennych środowiskowych backendu:
+
+- `NETSCOPE_ENV=production`
+- `SECRET_KEY` — co najmniej 32 bajty tajnego materiału; wygeneruj nową wartość i przechowuj ją poza repozytorium.
+- `CORS_ORIGINS` — dokładne originy HTTPS frontendu rozdzielone przecinkami, bez wildcardów.
+- `TRUSTED_HOSTS` — hosty akceptowane przez Flask, rozdzielone przecinkami, bez schematów ani ścieżek.
+- `TRUSTED_PROXY_COUNT` — liczba zaufanych proxy, których nagłówki przekazujące host, protokół i adres klienta będą uwzględniane. Ustaw dokładną wartość i zablokuj możliwość ominięcia proxy przez bezpośredni dostęp do backendu.
+
+Klucz można wygenerować poleceniem `python -c "import secrets; print(secrets.token_urlsafe(48))"`. Po podejrzeniu ujawnienia zmień go; unieważni to wszystkie istniejące sesje. Produkcja odrzuca brakujący lub słaby klucz, brak listy dozwolonych hostów/originów, konfiguracji proxy i tryb debugowania Flask. Sesje przeglądarkowe używają krótkotrwałych ciasteczek HttpOnly i SameSite; żądania zmieniające stan wymagają zaufanego nagłówka `Origin`. Po tej zmianie sesji użytkownicy muszą zalogować się ponownie. Frontend i API powinny działać pod tym samym originem lub przynajmniej w tej samej witrynie; frontend z innej witryny wymaga przemyślenia ustawień cookies i ochrony CSRF. Klienci nieprzeglądarkowi mogą użyć tokenu Bearer z odpowiedzi logowania i muszą chronić go jak sekret.
+
+Nowe hasła muszą mieć co najmniej 12 znaków i maksymalnie 72 bajty UTF-8 (limit używanego haszowania bcrypt).
+
+Zainicjalizuj bazę wdrożeniową przed obsługą żądań poleceniem `python backend\api\main.py --init-db`, w tym samym środowisku i lokalizacji bazy co proces WSGI. Domyślną bazą pozostaje SQLite; ogranicz uprawnienia do jej pliku i kopii zapasowych. Rozważ zarządzaną bazę, gdy wymagana dostępność, równoległy zapis lub kopie zapasowe przekraczają możliwości SQLite.
+
+Limity logowania i skanów w aplikacji działają osobno w każdym workerze. Produkcja musi dodatkowo egzekwować wspólne limity w reverse proxy lub gatewayu. Użytkownik może mieć maksymalnie 25 harmonogramów, a worker przetwarza najwyżej 10 zaległych skanów w jednym cyklu. Wdrożenie WSGI wymaga także osobnego procesu harmonogramu; nie uruchamiaj serwera deweloperskiego tylko po to, by wykonywał harmonogramy. GitHub Actions uruchamia testy backendu związane z bezpieczeństwem, sprawdzenia frontendu oraz audyt zależności Python i npm przy pushach i pull requestach.
+
+W razie ujawnienia danych uwierzytelniających lub kopii bazy najpierw ogranicz dostęp, zmień `SECRET_KEY` i ujawnione sekrety Telegrama, unieważnij powiązane integracje, zastąp ujawnione kopie zapasowe i sprawdź logi zdarzeń kont oraz skanów.
 
 #### Opcjonalny bot Telegram
 

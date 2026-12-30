@@ -46,6 +46,8 @@ export default function RegisterForm() {
 
     if (!password) {
       validationErrors.password = 'Enter a password.'
+    } else if (password.length < 12) {
+      validationErrors.password = 'Use at least 12 characters for your password.'
     }
 
     if (!confirmPassword) {
@@ -119,6 +121,7 @@ export default function RegisterForm() {
           placeholder="Enter your password"
           autoComplete="new-password"
           required
+          minLength={12}
           aria-invalid={Boolean(fieldErrors.password)}
           aria-describedby={fieldErrors.password ? 'register-password-error' : undefined}
           onChange={(event) => clearFieldFeedback(event.currentTarget.name)}

@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import Cookies from 'js-cookie'
 import { auth } from '../api/client.js'
 import './components.css'
 
@@ -36,7 +35,6 @@ export default function LoginForm({ onLoginSuccess }) {
 
     try {
       const data = await auth.login(email, password)
-      Cookies.set('session_token', data.token, { expires: 1, sameSite: 'lax' })
       onLoginSuccess?.(data.user)
     } catch (submitError) {
       setError(

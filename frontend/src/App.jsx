@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
 import './App.css'
-import Cookies from 'js-cookie'
 import { X, Shield } from 'lucide-react'
 import { auth } from './api/client.js'
 import LoginForm from './components/LoginForm.jsx'
@@ -12,34 +11,26 @@ import TelegramAccountControl from './components/TelegramAccountControl.jsx'
 
 function App() {
   const [user, setUser] = useState(null)
-  const [isCheckingSession, setIsCheckingSession] = useState(
-    () => Boolean(Cookies.get('session_token')?.trim()),
-  )
+  const [isCheckingSession, setIsCheckingSession] = useState(true)
   const [authError, setAuthError] = useState('')
   const [authModal, setAuthModal] = useState(null) // null | 'login' | 'register'
 
   useEffect(() => {
-    const token = Cookies.get('session_token')?.trim()
-    if (!token) return
-
     let isMounted = true
 
     const loadCurrentUser = async () => {
       try {
         const data = await auth.me()
         if (!data.user || !['admin', 'user'].includes(data.user.role)) {
-          Cookies.remove('session_token')
           throw new Error('Your account has an unsupported role.')
         }
 
         if (isMounted) setUser(data.user)
       } catch (error) {
         if (isMounted) {
-          if (error.status === 401) {
-            Cookies.remove('session_token')
-            return
+          if (error.status !== 401) {
+            setAuthError(error.message || 'Unable to verify your session.')
           }
-          setAuthError(error.message || 'Unable to verify your session.')
         }
       } finally {
         if (isMounted) setIsCheckingSession(false)
@@ -53,11 +44,15 @@ function App() {
     }
   }, [])
 
-  const handleLogout = () => {
-    Cookies.remove('session_token')
-    setUser(null)
-    setAuthError('')
-    setAuthModal(null)
+  const handleLogout = async () => {
+    try {
+      await auth.logout()
+      setUser(null)
+      setAuthError('')
+      setAuthModal(null)
+    } catch (error) {
+      setAuthError(error.message || 'Unable to securely sign out. Please try again.')
+    }
   }
 
   const handleLoginSuccess = (loggedInUser) => {

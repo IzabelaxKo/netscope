@@ -6,6 +6,7 @@ import datetime
 import json
 import os
 from pathlib import Path
+import secrets
 import sys
 
 import flask_sqlalchemy
@@ -41,6 +42,7 @@ finally:
 import models  # noqa: E402
 import endpoints.diagnostics_endpoints  # noqa: E402, F401
 import endpoints.schedule_endpoints as schedule_endpoints  # noqa: E402
+from security_controls import rate_limiter  # noqa: E402
 
 
 def _make_token(user: models.User) -> str:
@@ -49,6 +51,8 @@ def _make_token(user: models.User) -> str:
             "user_id": user.id,
             "email": user.email,
             "role": user.role,
+            "jti": secrets.token_urlsafe(16),
+            "iat": datetime.datetime.now(datetime.UTC),
             "exp": datetime.datetime.now(datetime.UTC) + datetime.timedelta(hours=1),
         },
         config.app.config["SECRET_KEY"],
@@ -441,6 +445,7 @@ def test_full_scan_endpoint_persists_scan_run_and_enforces_auth(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """POST /assets/<id>/full_scan runs full scan, enforces auth, and stores ScanRun."""
+    rate_limiter.reset()
     monkeypatch.setattr(
         endpoints.diagnostics_endpoints,
         "run_full_scan",

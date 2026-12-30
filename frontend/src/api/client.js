@@ -1,21 +1,12 @@
-import Cookies from 'js-cookie'
-
 // Single source of truth for the API base. In development Vite proxies /api to
 // http://127.0.0.1:5000 (see vite.config.js). Using relative paths lets the
 // same build work in production behind a reverse proxy without code changes.
 export const API_BASE = '/api'
 
-export function getAuthHeaders() {
-  const token = Cookies.get('session_token')?.trim()
-  return {
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-  }
-}
-
 /**
  * Thin wrapper around fetch that:
  *  - resolves the /api base URL
- *  - attaches the session bearer token
+ *  - sends the HttpOnly session cookie
  *  - parses JSON responses
  *  - throws a typed error on non-ok responses
  */
@@ -24,12 +15,12 @@ export async function apiFetch(path, options = {}) {
 
   const headers = {
     ...(!isFormData ? { 'Content-Type': 'application/json' } : {}),
-    ...getAuthHeaders(),
     ...options.headers,
   }
 
   const response = await fetch(`${API_BASE}${path}`, {
     ...options,
+    credentials: 'include',
     headers,
   })
 
@@ -75,6 +66,7 @@ export const auth = {
       method: 'POST',
       body: JSON.stringify({ email, password }),
     }),
+  logout: () => apiFetch('/auth/logout', { method: 'POST' }),
   register: (email, password) =>
     apiFetch('/users', {
       method: 'POST',
