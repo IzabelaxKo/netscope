@@ -196,6 +196,11 @@ def _authorize_asset_scan(current_user, asset: Asset):
                     403,
                 )
 
+    app.logger.info(
+        'Diagnostic requested: user_id=%s asset_id=%s',
+        current_user.id,
+        asset.id,
+    )
     return None
 
 

@@ -70,6 +70,7 @@ def telegram_unlink(current_user):
     TelegramAccountLink.query.filter_by(user_id=current_user.id).delete()
     TelegramLinkChallenge.query.filter_by(user_id=current_user.id).delete()
     db.session.commit()
+    app.logger.info('Telegram account unlinked: user_id=%s', current_user.id)
     return jsonify({'message': 'Telegram account unlinked.'}), 200
 
 

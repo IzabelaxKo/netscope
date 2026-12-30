@@ -20,23 +20,7 @@ from endpoints.schedule_endpoints import process_due_scan_schedules
 from endpoints.telegram_endpoints import *
 
 
-def _start_schedule_worker() -> None:
-    def _worker() -> None:
-        while True:
-            time.sleep(60)
-            try:
-                process_due_scan_schedules()
-            except Exception:
-                app.logger.exception('Unexpected scheduled scan processor failure.')
-
-    thread = threading.Thread(
-        target=_worker,
-        name='netscope-schedule-worker',
-        daemon=True,
-    )
-    thread.start()
-
-if __name__ == '__main__':
+def _initialize_database() -> None:
     with app.app_context():
         db.create_all()
         authorization_columns = {
@@ -51,6 +35,34 @@ if __name__ == '__main__':
                         'ADD COLUMN authorized_target VARCHAR(120)'
                     )
                 )
+
+
+def _start_schedule_worker() -> None:
+    def _worker() -> None:
+        while True:
+            time.sleep(60)
+            try:
+                process_due_scan_schedules()
+            except Exception as exc:
+                app.logger.error(
+                    'Unexpected scheduled scan processor failure: error_type=%s',
+                    type(exc).__name__,
+                )
+
+    thread = threading.Thread(
+        target=_worker,
+        name='netscope-schedule-worker',
+        daemon=True,
+    )
+    thread.start()
+
+if __name__ == '__main__':
+    if '--init-db' in sys.argv:
+        _initialize_database()
+        raise SystemExit(0)
+    if app.config['NETSCOPE_ENV'] == 'production':
+        raise RuntimeError('Do not run the Flask development server in production.')
+    _initialize_database()
     _start_schedule_worker()
     debug_enabled = os.environ.get('FLASK_DEBUG', '').lower() in ('1', 'true', 'yes')
-    app.run(debug=debug_enabled)
+    app.run(host='127.0.0.1', debug=debug_enabled)

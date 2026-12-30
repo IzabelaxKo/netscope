@@ -43,6 +43,8 @@ FULL_SCAN_MODULES = frozenset({
 })
 MIN_INTERVAL_MINUTES = 1
 MAX_INTERVAL_MINUTES = 43200
+MAX_SCHEDULES_PER_USER = 25
+MAX_DUE_SCHEDULES_PER_BATCH = 10
 
 
 def _utc_now() -> datetime.datetime:
@@ -303,14 +305,27 @@ def process_due_scan_schedules() -> dict:
     now = _utc_now()
     processed = 0
     with app.app_context():
-        due_schedules = ScanSchedule.query.filter(
-            ScanSchedule.enabled.is_(True),
-            ScanSchedule.next_run_at <= now,
-            or_(ScanSchedule.last_status.is_(None), ScanSchedule.last_status != 'running'),
-        ).all()
+        due_schedules = (
+            ScanSchedule.query.filter(
+                ScanSchedule.enabled.is_(True),
+                ScanSchedule.next_run_at <= now,
+                or_(
+                    ScanSchedule.last_status.is_(None),
+                    ScanSchedule.last_status != 'running',
+                ),
+            )
+            .order_by(ScanSchedule.next_run_at.asc())
+            .limit(MAX_DUE_SCHEDULES_PER_BATCH)
+            .all()
+        )
         for schedule in due_schedules:
             schedule.last_status = 'running'
             db.session.commit()
+            app.logger.info(
+                'Scheduled scan started: actor_id=%s schedule_id=%s',
+                schedule.user_id,
+                schedule.id,
+            )
             try:
                 _payload, status, scan_run_id = _execute_schedule(schedule)
                 schedule.last_status = status
@@ -326,7 +341,11 @@ def process_due_scan_schedules() -> dict:
                 schedule.last_run_at = now
                 schedule.next_run_at = now + datetime.timedelta(minutes=schedule.interval_minutes)
                 db.session.commit()
-                app.logger.error('Scheduled scan %s failed: %s', schedule.id, exc)
+                app.logger.error(
+                    'Scheduled scan failed: schedule_id=%s error_type=%s',
+                    schedule.id,
+                    type(exc).__name__,
+                )
     return {'processed': processed}
 
 
@@ -360,6 +379,18 @@ def create_scan_schedule(current_user, asset_id: int):
         return jsonify({'error': 'Asset not found.'}), 404
     if not _can_manage_asset(current_user, asset):
         return jsonify({'error': 'You do not have permission to schedule this asset.'}), 403
+    if (
+        ScanSchedule.query.filter_by(user_id=current_user.id).count()
+        >= MAX_SCHEDULES_PER_USER
+    ):
+        return (
+            jsonify({
+                'error': (
+                    f'A user may have at most {MAX_SCHEDULES_PER_USER} scan schedules.'
+                )
+            }),
+            409,
+        )
 
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
@@ -380,6 +411,10 @@ def create_scan_schedule(current_user, asset_id: int):
     except (TypeError, ValueError) as exc:
         return jsonify({'error': str(exc)}), 400
 
+    enabled = data.get('enabled', True)
+    if not isinstance(enabled, bool):
+        return jsonify({'error': 'enabled must be a boolean.'}), 400
+
     now = _utc_now()
     schedule = ScanSchedule(
         asset_id=asset.id,
@@ -389,12 +424,17 @@ def create_scan_schedule(current_user, asset_id: int):
         profile=config.get('profile'),
         config_json=config,
         interval_minutes=interval,
-        enabled=bool(data.get('enabled', True)),
+        enabled=enabled,
         next_run_at=now + datetime.timedelta(minutes=interval),
         last_status=None,
     )
     db.session.add(schedule)
     db.session.commit()
+    app.logger.info(
+        'Scan schedule created: actor_id=%s schedule_id=%s',
+        current_user.id,
+        schedule.id,
+    )
     return jsonify(schedule.to_json()), 201
 
 
@@ -450,6 +490,11 @@ def run_scan_schedule(current_user, schedule_id: int):
         return jsonify({'error': 'This schedule is already running.'}), 409
     schedule.last_status = 'running'
     db.session.commit()
+    app.logger.info(
+        'Scheduled scan started: actor_id=%s schedule_id=%s',
+        current_user.id,
+        schedule.id,
+    )
     try:
         payload, status, scan_run_id = _execute_schedule(schedule)
         schedule.last_status = status
@@ -463,7 +508,11 @@ def run_scan_schedule(current_user, schedule_id: int):
         schedule.last_status = 'failed'
         schedule.last_run_at = _utc_now()
         db.session.commit()
-        app.logger.error('Manual scheduled scan %s failed: %s', schedule.id, exc)
+        app.logger.error(
+            'Manual scheduled scan failed: schedule_id=%s error_type=%s',
+            schedule.id,
+            type(exc).__name__,
+        )
         return jsonify({'error': 'Scheduled scan failed.'}), 500
 
 

@@ -49,8 +49,12 @@ def notify_scan_completion(schedule: ScanSchedule, status: str) -> None:
             user_id=schedule.user_id,
             notifications_enabled=True,
         ).first()
-    except SQLAlchemyError:
-        logger.exception('Could not load Telegram notification settings for schedule %s.', schedule.id)
+    except SQLAlchemyError as exc:
+        logger.error(
+            'Could not load Telegram notification settings: schedule_id=%s error_type=%s',
+            schedule.id,
+            type(exc).__name__,
+        )
         return
     if not link:
         return
@@ -185,9 +189,13 @@ def _handle_schedule_command(user: User, text: str) -> str:
             db.session.commit()
             notify_scan_completion(schedule, status)
             return f'Scan for schedule #{schedule.id} finished with status: {status}.'
-        except Exception:
+        except Exception as exc:
             db.session.rollback()
-            logger.exception('Telegram-triggered scan schedule %s failed.', schedule_id)
+            logger.error(
+                'Telegram-triggered scan failed: schedule_id=%s error_type=%s',
+                schedule_id,
+                type(exc).__name__,
+            )
             schedule = _user_schedule(user, schedule_id)
             if schedule:
                 schedule.last_status = 'failed'

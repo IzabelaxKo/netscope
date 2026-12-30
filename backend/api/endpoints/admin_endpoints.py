@@ -2,7 +2,7 @@ import datetime
 from functools import wraps
 
 from config import app, db
-from flask import jsonify, request
+from flask import g, jsonify, request
 from models import Asset, AuthorizationRequest, ScanRun, User
 from endpoints.users_endpoints import token_required
 
@@ -39,6 +39,11 @@ def admin_delete_user(user_id):
         return jsonify({'error': 'User not found.'}), 404
     db.session.delete(user)
     db.session.commit()
+    app.logger.warning(
+        'Administrator deleted user: actor_id=%s target_user_id=%s',
+        g.authenticated_user_id,
+        user_id,
+    )
     return jsonify({'message': 'User deleted'}), 200
 
 _ALLOWED_USER_EDIT_FIELDS = frozenset({'email', 'role'})
@@ -79,6 +84,12 @@ def admin_edit_user(user_id):
         user.role = role
 
     db.session.commit()
+    app.logger.info(
+        'Administrator updated user: actor_id=%s target_user_id=%s fields=%s',
+        g.authenticated_user_id,
+        user.id,
+        ','.join(sorted(data)),
+    )
     return jsonify({'message': 'User updated'}), 200
 
 
@@ -97,6 +108,11 @@ def admin_delete_asset(asset_id):
         return jsonify({'error': 'Asset not found.'}), 404
     db.session.delete(asset)
     db.session.commit()
+    app.logger.warning(
+        'Administrator deleted asset: actor_id=%s asset_id=%s',
+        g.authenticated_user_id,
+        asset_id,
+    )
     return jsonify({'message': 'Asset deleted'}), 200
 
 @app.route('/admin/asset_edit/<int:asset_id>', methods=['POST'])
@@ -127,6 +143,12 @@ def admin_edit_asset(asset_id):
         asset.user_id = new_user_id
 
     db.session.commit()
+    app.logger.info(
+        'Administrator updated asset: actor_id=%s asset_id=%s fields=%s',
+        g.authenticated_user_id,
+        asset.id,
+        ','.join(sorted(data)),
+    )
     return jsonify({'message': 'Asset updated'}), 200
 
 # authorization requests:
@@ -173,6 +195,12 @@ def admin_update_authorization_request(request_id):
     if status == 'rejected':
         db.session.delete(auth_request)
     db.session.commit()
+    app.logger.info(
+        'Administrator reviewed authorization: actor_id=%s request_id=%s decision=%s',
+        g.authenticated_user_id,
+        request_id,
+        status,
+    )
 
     return jsonify(auth_request.to_json()), 200
 

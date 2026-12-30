@@ -178,3 +178,10 @@ class TelegramLinkChallenge(db.Model):
     token_hash = Column(String(64), nullable=False, unique=True)
     expires_at = Column(db.DateTime, nullable=False)
     created_at = Column(db.DateTime, default=db.func.current_timestamp())
+
+
+class RevokedToken(db.Model):
+    __tablename__ = 'revoked_tokens'
+
+    jti = Column(String(64), primary_key=True)
+    expires_at = Column(db.DateTime, nullable=False, index=True)

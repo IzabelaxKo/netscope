@@ -250,5 +250,11 @@ def user_create_scan_run(current_user):
     )
     db.session.add(scan_run)
     db.session.commit()
+    app.logger.info(
+        'Scan run recorded: actor_id=%s asset_id=%s scan_run_id=%s',
+        current_user.id,
+        asset.id,
+        scan_run.id,
+    )
     return jsonify(scan_run.to_json()), 201
 
