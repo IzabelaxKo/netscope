@@ -83,6 +83,148 @@
   outline-offset: 2px;
 }
 
+.telegram-account-control {
+  position: relative;
+  order: 2;
+  margin-left: auto;
+}
+
+.topbar > .signout-button {
+  order: 3;
+}
+
+.telegram-account-control summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  background: var(--surface-secondary);
+  cursor: pointer;
+  font-size: 0.84rem;
+  font-weight: 600;
+  list-style: none;
+}
+
+.telegram-account-control summary::-webkit-details-marker {
+  display: none;
+}
+
+.telegram-account-control summary:hover {
+  border-color: var(--blue);
+  color: var(--text-primary);
+}
+
+.telegram-linked-icon,
+.telegram-linked-status {
+  color: #00d6a0;
+}
+
+.telegram-account-panel {
+  position: absolute;
+  z-index: 60;
+  top: calc(100% + 8px);
+  right: 0;
+  display: grid;
+  gap: 10px;
+  width: min(340px, calc(100vw - 24px));
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-elevated);
+  color: var(--text-secondary);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.32);
+  font-size: 0.82rem;
+}
+
+.telegram-account-panel p {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+
+.telegram-account-panel strong {
+  color: var(--text-primary);
+}
+
+.telegram-setup-list {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  padding-left: 20px;
+  color: var(--text-primary);
+}
+
+.telegram-setup-list code {
+  color: var(--blue-hover);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+}
+
+.telegram-notification-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  line-height: 1.4;
+}
+
+.telegram-notification-toggle input {
+  margin-top: 2px;
+  accent-color: var(--blue);
+}
+
+.telegram-primary-button,
+.telegram-secondary-button,
+.telegram-open-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: fit-content;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  background: var(--surface-secondary);
+  font: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.telegram-primary-button {
+  border-color: var(--blue);
+  background: var(--blue-muted);
+}
+
+.telegram-primary-button:disabled,
+.telegram-secondary-button:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.telegram-open-link {
+  color: var(--blue-hover);
+}
+
+.telegram-feedback {
+  color: #00d6a0;
+}
+
+.telegram-error {
+  color: #f05270;
+}
+
+.telegram-spinner {
+  animation: telegram-spin 1s linear infinite;
+}
+
+@keyframes telegram-spin {
+  to { transform: rotate(360deg); }
+}
+
 /* Auth forms inline text links */
 .switch-form {
   display: flex;

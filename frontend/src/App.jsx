@@ -8,6 +8,7 @@ import RegisterForm from './components/RegisterForm.jsx'
 import AdminDashboard from './pages/AdminDashboard.jsx'
 import UserDashboard from './pages/UserDashboard.jsx'
 import LandingPage from './pages/LandingPage.jsx'
+import TelegramAccountControl from './components/TelegramAccountControl.jsx'
 
 function App() {
   const [user, setUser] = useState(null)
@@ -83,6 +84,7 @@ function App() {
           <button className="signout-button" type="button" onClick={handleLogout}>
             Sign out
           </button>
+          <TelegramAccountControl />
         </header>
       )}
 

@@ -60,6 +60,16 @@ export async function apiFetch(path, options = {}) {
 
 export const auth = {
   me: () => apiFetch('/auth/me'),
+  telegramStatus: () => apiFetch('/telegram/status'),
+  telegramLinkChallenge: () =>
+    apiFetch('/telegram/link_challenge', { method: 'POST' }),
+  telegramUnlink: () =>
+    apiFetch('/telegram/link', { method: 'DELETE' }),
+  telegramNotifications: (enabled) =>
+    apiFetch('/telegram/notifications', {
+      method: 'PATCH',
+      body: JSON.stringify({ enabled }),
+    }),
   login: (email, password) =>
     apiFetch('/login_user', {
       method: 'POST',
