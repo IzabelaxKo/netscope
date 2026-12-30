@@ -13,6 +13,17 @@ class User(db.Model):
 
     assets = db.relationship('Asset', backref='owner', cascade='all, delete-orphan')
     scan_runs = db.relationship('ScanRun', backref='user', cascade='all, delete-orphan')
+    telegram_link = db.relationship(
+        'TelegramAccountLink',
+        backref='user',
+        cascade='all, delete-orphan',
+        uselist=False,
+    )
+    telegram_link_challenges = db.relationship(
+        'TelegramLinkChallenge',
+        backref='user',
+        cascade='all, delete-orphan',
+    )
 
     def __repr__(self):
         return f'<User {self.email}>'
@@ -146,3 +157,24 @@ class ScanSchedule(db.Model):
             'created_at': self.created_at,
             'updated_at': self.updated_at,
         }
+
+
+class TelegramAccountLink(db.Model):
+    __tablename__ = 'telegram_account_links'
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, db.ForeignKey('users.id'), nullable=False, unique=True)
+    telegram_user_id = Column(String(64), nullable=False, unique=True)
+    chat_id = Column(String(64), nullable=False, unique=True)
+    notifications_enabled = Column(db.Boolean, nullable=False, default=False)
+    created_at = Column(db.DateTime, default=db.func.current_timestamp())
+
+
+class TelegramLinkChallenge(db.Model):
+    __tablename__ = 'telegram_link_challenges'
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, db.ForeignKey('users.id'), nullable=False, index=True)
+    token_hash = Column(String(64), nullable=False, unique=True)
+    expires_at = Column(db.DateTime, nullable=False)
+    created_at = Column(db.DateTime, default=db.func.current_timestamp())

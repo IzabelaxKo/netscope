@@ -17,6 +17,7 @@ from endpoints.diagnostics_endpoints import *
 from endpoints.user_endpoints import *
 from endpoints.users_endpoints import *
 from endpoints.schedule_endpoints import process_due_scan_schedules
+from endpoints.telegram_endpoints import *
 
 
 def _start_schedule_worker() -> None:

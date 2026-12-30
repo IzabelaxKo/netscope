@@ -318,6 +318,8 @@ def process_due_scan_schedules() -> dict:
                 schedule.last_scan_run_id = scan_run_id
                 schedule.next_run_at = now + datetime.timedelta(minutes=schedule.interval_minutes)
                 db.session.commit()
+                from services.telegram_service import notify_scan_completion
+                notify_scan_completion(schedule, status)
                 processed += 1
             except Exception as exc:
                 schedule.last_status = 'failed'
@@ -454,6 +456,8 @@ def run_scan_schedule(current_user, schedule_id: int):
         schedule.last_run_at = _utc_now()
         schedule.last_scan_run_id = scan_run_id
         db.session.commit()
+        from services.telegram_service import notify_scan_completion
+        notify_scan_completion(schedule, status)
         return jsonify({'schedule': schedule.to_json(), 'result': payload}), 200
     except Exception as exc:
         schedule.last_status = 'failed'

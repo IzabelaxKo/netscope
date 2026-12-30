@@ -24,6 +24,9 @@ if not _secret_key:
     _secret_key = 'netscope-dev-secret-key-change-in-production'
 
 app.config['SECRET_KEY'] = _secret_key
+app.config['TELEGRAM_BOT_TOKEN'] = os.environ.get('TELEGRAM_BOT_TOKEN')
+app.config['TELEGRAM_BOT_USERNAME'] = os.environ.get('TELEGRAM_BOT_USERNAME', '').lstrip('@')
+app.config['TELEGRAM_WEBHOOK_SECRET'] = os.environ.get('TELEGRAM_WEBHOOK_SECRET')
 app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///app.db'
 db = SQLAlchemy(app)
 
